@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SANDBOX</title>
+<meta name="claude:search" content="A falling-sand particle game. Pour sand, water, acid, lava and other materials onto a canvas and watch them flow, burn, melt, dissolve and react. A material panel on the left, a dark canvas in the middle and playback controls below. Also known as a powder toy or powder game.">
+<meta name="viewport" content="width=device-width">
+<style>/*CSS*/</style>
+</head>
+<body>
+<aside id="palette" aria-label="Materials"></aside>
+<main>
+  <div id="stage"><canvas id="view" aria-label="Sand canvas"></canvas><div id="ring"></div><div id="toasts" role="status"></div></div>
+  <footer>
+    <div class="set">
+      <button id="rewind" title="Hold to rewind (R)"><svg viewBox="0 0 20 20"><path d="M10 4v12L2 10zM18 4v12l-8-6z"/></svg><span>Rewind</span></button>
+      <button id="play" title="Pause or play (Space)"><svg viewBox="0 0 20 20"><path id="playicon" d="M5 3h4v14H5zM11 3h4v14h-4z"/></svg><span id="playlabel">Pause</span></button>
+      <button id="stepper" title="One tick (.)"><svg viewBox="0 0 20 20"><path d="M4 4l9 6-9 6zM14 4h3v12h-3z"/></svg><span>Step</span></button>
+      <label>Speed <select id="speed"></select></label>
+    </div>
+    <div class="set">
+      <label>Brush <input id="size" type="range" min="1" max="60" step="1"><output id="sizeout"></output></label>
+      <button id="shape" title="Round or square brush"><span></span></button>
+      <label id="dyelabel" hidden>Colour <input id="dye" type="color"></label>
+      <button id="over" aria-pressed="false" title="Paint over what is already there">Paint over</button>
+    </div>
+    <div class="set end">
+      <label>Look <select id="look"></select></label>
+      <label>Data <select id="data"></select></label>
+      <button id="undo" title="Undo (Ctrl+Z)">Undo</button>
+      <button data-drawer="book">Notebook <b id="count"></b></button>
+      <button data-drawer="saves">Scenes</button>
+      <button data-drawer="options">Options</button>
+    </div>
+  </footer>
+  <div id="status"><span id="probe"></span><span id="pace"></span></div>
+</main>
+<section id="drawer" hidden><header><h2 id="drawertitle"></h2><button id="shut" aria-label="Close">Close</button></header>
+  <div id="book"></div>
+  <div id="saves">
+    <form id="saveform"><input id="savename" maxlength="60" placeholder="Name this scene" aria-label="Scene name"><button class="go">Save</button></form>
+    <div class="row"><button id="clear">Clear canvas</button><button id="starter">Starter scene</button><button id="import">Open file</button><input id="file" type="file" accept=".sandbox" hidden></div>
+    <div id="slots"></div>
+  </div>
+  <div id="options"></div>
+</section>
+<div id="update" hidden><span></span><button class="go">Restart now</button></div>
+<script type="module">/*JS*/</script>
+</body>
+</html>

@@ -1,0 +1,33 @@
+{
+  "name": "sandbox",
+  "productName": "SANDBOX",
+  "version": "0.1.0",
+  "description": "A falling-sand game where materials really mix",
+  "author": "piercedcreased",
+  "license": "UNLICENSED",
+  "private": true,
+  "type": "module",
+  "main": "app/main.cjs",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/piercedcreased/sandbox.git"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "npm run build && electron .",
+    "check": "tsc --noEmit",
+    "test": "cargo test --release --manifest-path engine/Cargo.toml",
+    "dist": "npm run build && electron-builder --win --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "devDependencies": {
+    "@fontsource/barlow": "^6.0.0",
+    "@fontsource/barlow-condensed": "^6.0.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2"
+  }
+}

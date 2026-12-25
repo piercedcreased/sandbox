@@ -1,0 +1,951 @@
+use crate::*;
+
+pub const CHUNK: usize = 32;
+/// Ticks a chunk stays awake after the last change in it.
+const LINGER: u8 = 30;
+pub const BLOCK: usize = 4;
+pub const BURNING: u8 = 1;
+/// Which way a liquid cell last drifted along a flat surface.
+const DRIFT: u8 = 2;
+
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Cell {
+    pub t: f32,
+    pub mat: u8,
+    pub vel: u8,
+    /// Fire: ticks left. Fuel: how much has burned. Smoke: how thin it is.
+    pub life: u8,
+    pub wet: u8,
+    pub salt: u8,
+    /// -127 is the strongest acid, 127 the strongest base.
+    pub ph: i8,
+    /// Dye as cyan, magenta and yellow, so colours mix like paint.
+    pub dye: [u8; 3],
+    /// Random grain, carried by the cell so texture moves with the material.
+    pub var: u8,
+    pub flags: u8,
+    /// Tick this cell last moved, so it isn't moved twice in one tick.
+    pub stamp: u8,
+}
+
+pub const AIR: Cell = Cell { t: 20., mat: EMPTY, vel: 0, life: 0, wet: 0, salt: 0, ph: 0, dye: [0; 3], var: 0, flags: 0, stamp: 0 };
+
+pub struct World {
+    /// Size including a one-cell border on every side.
+    pub w: usize,
+    pub h: usize,
+    pub cells: Vec<Cell>,
+    pub awake: Vec<u8>,
+    pub cw: usize,
+    pub ch: usize,
+    /// Air supply, one value per 4x4 block.
+    pub air: Vec<f32>,
+    air_open: Vec<u8>,
+    pub aw: usize,
+    pub ah: usize,
+    air_timer: u32,
+    pub tick: u32,
+    pub rng: u32,
+    pub ambient: f32,
+    /// 0 down, 1 left, 2 up, 3 right, 4 none
+    pub gravity: u8,
+    pub open_edges: bool,
+    pub found: u64,
+    pub color: Vec<u8>,
+    pub data: Vec<u8>,
+    lookup: Vec<u8>,
+}
+
+#[inline(always)]
+fn m(id: u8) -> &'static Mat { &MATS[id as usize] }
+
+/// The few numbers the heat pass needs, packed so they stay in cache. Sized to
+/// 256 so a byte index never needs a bounds check.
+static HEAT: [(f32, f32); 256] = {
+    let mut t = [(0., 1.); 256];
+    let mut i = 0;
+    while i < NMAT { t[i] = (MATS[i].cond, 1. / MATS[i].cap); i += 1; }
+    t
+};
+
+impl World {
+    pub fn new(iw: usize, ih: usize, open_edges: bool) -> World {
+        let (w, h) = (iw + 2, ih + 2);
+        let (cw, ch) = (w.div_ceil(CHUNK), h.div_ceil(CHUNK));
+        let (aw, ah) = (w.div_ceil(BLOCK), h.div_ceil(BLOCK));
+        let mut lookup = vec![255; NMAT * NMAT];
+        for (i, r) in REACTIONS.iter().enumerate() {
+            lookup[r.a as usize * NMAT + r.b as usize] = i as u8;
+        }
+        let mut world = World {
+            w, h, cells: vec![AIR; w * h], awake: vec![LINGER; cw * ch], cw, ch,
+            air: vec![1.; aw * ah], air_open: vec![0; aw * ah], aw, ah, air_timer: 0,
+            tick: 0, rng: 0x9E3779B9, ambient: 20., gravity: 0, open_edges, found: 0,
+            color: vec![0; iw * ih * 4], data: vec![0; iw * ih * 4], lookup,
+        };
+        world.set_edges(open_edges);
+        world
+    }
+
+    pub fn set_edges(&mut self, open: bool) {
+        self.open_edges = open;
+        let edge = Cell { mat: WALL, ..AIR };
+        let (w, h) = (self.w, self.h);
+        for x in 0..w { self.cells[x] = edge; self.cells[(h - 1) * w + x] = edge; }
+        for y in 0..h { self.cells[y * w] = edge; self.cells[y * w + w - 1] = edge; }
+        self.wake_all();
+    }
+
+    pub fn wake_all(&mut self) { self.awake.fill(LINGER); }
+
+    #[inline(always)]
+    pub fn rand(&mut self) -> u32 {
+        let mut x = self.rng;
+        x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+        self.rng = x;
+        x
+    }
+    #[inline(always)]
+    pub fn chance(&mut self, p: f32) -> bool { ((self.rand() >> 8) as f32) < p * 16777216. }
+
+    #[inline(always)]
+    fn is_border(&self, i: usize) -> bool {
+        let (x, y) = (i % self.w, i / self.w);
+        x == 0 || y == 0 || x == self.w - 1 || y == self.h - 1
+    }
+
+    pub fn wake(&mut self, i: usize) {
+        let (x, y) = (i % self.w, i / self.w);
+        let c = (y / CHUNK) * self.cw + x / CHUNK;
+        self.awake[c] = LINGER;
+        let (lx, ly) = (x % CHUNK, y % CHUNK);
+        if lx == 0 || ly == 0 || lx == CHUNK - 1 || ly == CHUNK - 1 {
+            for (dx, dy) in [(0, 0), (2, 0), (0, 2), (2, 2)] {
+                let (nx, ny) = ((x + dx).saturating_sub(1), (y + dy).saturating_sub(1));
+                if nx < self.w && ny < self.h {
+                    self.awake[(ny / CHUNK) * self.cw + nx / CHUNK] = LINGER;
+                }
+            }
+        }
+    }
+
+    pub fn find(&mut self, id: u8) { if id < 64 { self.found |= 1 << id; } }
+
+    pub fn fresh(&mut self, mat: u8, t: f32) -> Cell {
+        let var = self.rand() as u8;
+        Cell { t, mat, var, stamp: self.tick as u8, life: if mat == FIRE { 20 + var % 24 } else { 0 }, ..AIR }
+    }
+
+    /// Turn a cell into another material, keeping its temperature, dye and grain.
+    fn become_mat(&mut self, i: usize, to: u8) {
+        let var = self.rand() as u8;
+        let c = &mut self.cells[i];
+        c.mat = to;
+        c.life = 0;
+        c.flags = 0;
+        c.vel = 0;
+        let k = m(to).kind;
+        if to != WATER && to != ICE { c.salt = 0; c.ph = 0; }
+        if to == EMPTY || matches!(k, Kind::Gas | Kind::Fire) { c.dye = [0; 3]; c.wet = 0; }
+        if to == FIRE { c.life = 14 + var % 22; }
+        self.wake(i);
+    }
+
+    fn neighbours(&self) -> [isize; 4] {
+        let w = self.w as isize;
+        [1, w, -1, -w]
+    }
+
+    /// An adjacent cell holding `mat`, starting from a random side.
+    fn beside(&mut self, i: usize, mat: u8) -> Option<usize> {
+        let r = self.rand() as usize;
+        let n = self.neighbours();
+        (0..4).map(|k| (i as isize + n[(k + r) & 3]) as usize).find(|&j| self.cells[j].mat == mat)
+    }
+
+    /// An adjacent cell that air can reach. Gas touches itself, so it counts.
+    fn exposed(&mut self, i: usize) -> Option<usize> {
+        if m(self.cells[i].mat).kind == Kind::Gas { return Some(i); }
+        let r = self.rand() as usize;
+        let n = self.neighbours();
+        (0..4).map(|k| (i as isize + n[(k + r) & 3]) as usize)
+            .find(|&j| matches!(m(self.cells[j].mat).kind, Kind::Empty | Kind::Gas | Kind::Fire))
+    }
+
+    // ---------------------------------------------------------------- ticking
+
+    pub fn step(&mut self) {
+        self.tick = self.tick.wrapping_add(1);
+        for a in &mut self.awake { *a = a.saturating_sub(1); }
+        self.heat();
+        if self.air_timer > 0 { self.air_timer -= 1; self.breathe(); }
+        self.update();
+    }
+
+    /// Heat moves between touching cells. What one side loses the other gains.
+    fn heat(&mut self) {
+        let w = self.w;
+        let flip = self.tick & 1 == 0;
+        for cy in 0..self.ch {
+            for cx in 0..self.cw {
+                if self.awake[cy * self.cw + cx] == 0 { continue; }
+                let (x0, x1) = ((cx * CHUNK).max(1), ((cx + 1) * CHUNK).min(w - 1));
+                let (y0, y1) = ((cy * CHUNK).max(1), ((cy + 1) * CHUNK).min(self.h - 1));
+                let mut peak = 0f32;
+                let amb = self.ambient;
+                for yy in y0..y1 {
+                    let y = if flip { yy } else { y0 + y1 - 1 - yy };
+                    // Two rows, so the compiler can see every index is in range.
+                    let (head, tail) = self.cells.split_at_mut((y + 1) * w);
+                    let row = &mut head[y * w + x0..y * w + x1 + 1];
+                    let below = &mut tail[x0..x1];
+                    let n = below.len();
+                    let row = &mut row[..n + 1];
+                    for k in 0..n {
+                        let k = if flip { k } else { n - 1 - k };
+                        let a = row[k];
+                        let (ca, ia) = HEAT[a.mat as usize];
+                        let mut t = a.t;
+                        let (r, b) = (row[k + 1], below[k]);
+                        let d = r.t - t;
+                        if d.abs() >= 0.05 {
+                            let (cb, ib) = HEAT[r.mat as usize];
+                            let f = d * ca.min(cb);
+                            t += f * ia;
+                            row[k + 1].t = r.t - f * ib;
+                            peak = peak.max(f.abs());
+                        }
+                        let d = b.t - t;
+                        if d.abs() >= 0.05 {
+                            let (cb, ib) = HEAT[b.mat as usize];
+                            let f = d * ca.min(cb);
+                            t += f * ia;
+                            below[k].t = b.t - f * ib;
+                            peak = peak.max(f.abs());
+                        }
+                        if a.mat == EMPTY { t += (amb - t) * 0.006; }
+                        row[k].t = t;
+                    }
+                }
+                if peak > 0.12 {
+                    // Wake neighbours too, so heat can cross into sleeping chunks.
+                    for (dx, dy) in [(1, 1), (0, 1), (2, 1), (1, 0), (1, 2)] {
+                        let (nx, ny) = (cx + dx, cy + dy);
+                        if nx >= 1 && ny >= 1 && nx <= self.cw && ny <= self.ch {
+                            let n = (ny - 1) * self.cw + nx - 1;
+                            let floor = if dx == 1 && dy == 1 { 8 } else if peak > 0.5 { 2 } else { 0 };
+                            self.awake[n] = self.awake[n].max(floor);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Air spreads between blocks that are open to each other. Only runs while
+    /// something is burning or the air is still evening out.
+    fn breathe(&mut self) {
+        let (aw, ah, w, h) = (self.aw, self.ah, self.w, self.h);
+        if self.tick % 6 == 0 || self.air_open[0] == 0 {
+            for by in 0..ah { for bx in 0..aw {
+                let mut rows = [0u8; BLOCK];
+                for (dy, row) in rows.iter_mut().enumerate() { for dx in 0..BLOCK {
+                    let (x, y) = (bx * BLOCK + dx, by * BLOCK + dy);
+                    if x < w && y < h && matches!(m(self.cells[y * w + x].mat).kind, Kind::Empty | Kind::Gas | Kind::Fire) {
+                        *row |= 1 << dx;
+                    }
+                }}
+                // Bits: 1 can pass right, 2 can pass down, 128 computed.
+                let spread = |a: u8, b: u8| { let mut r = a & b; for _ in 0..3 { r |= ((r << 1) | (r >> 1)) & b; } r };
+                let mut down = rows[0];
+                for r in &rows[1..] { down = spread(down, *r); }
+                let cols: Vec<u8> = (0..BLOCK).map(|x| (0..BLOCK).fold(0, |a, y| a | ((rows[y] >> x & 1) << y))).collect();
+                let mut across = cols[0];
+                for c in &cols[1..] { across = spread(across, *c); }
+                // A block split by a wall belongs to the side above or left of it.
+                let split_v = down == 0 && rows[0] != 0 && rows[3] != 0;
+                let split_h = across == 0 && cols[0] != 0 && cols[3] != 0;
+                let mut o = 128;
+                let (nx, ny) = ((bx + 1) * BLOCK, (by + 1) * BLOCK);
+                let open = |x: usize, y: usize| x < w && y < h && matches!(m(self.cells[y * w + x].mat).kind, Kind::Empty | Kind::Gas | Kind::Fire);
+                if !split_h && (0..BLOCK).any(|k| open(nx - 1, by * BLOCK + k) && open(nx, by * BLOCK + k)) { o |= 1; }
+                if !split_v && (0..BLOCK).any(|k| open(bx * BLOCK + k, ny - 1) && open(bx * BLOCK + k, ny)) { o |= 2; }
+                self.air_open[by * aw + bx] = o;
+            }}
+        }
+        let mut low = false;
+        for pass in 0..4 {
+            for k in 0..aw * ah {
+                let k = if pass & 1 == 0 { k } else { aw * ah - 1 - k };
+                let o = self.air_open[k];
+                let a = self.air[k];
+                if o & 1 != 0 && (k + 1) % aw != 0 {
+                    let f = (self.air[k + 1] - a) * 0.24;
+                    self.air[k] += f; self.air[k + 1] -= f;
+                }
+                if o & 2 != 0 && k + aw < aw * ah {
+                    let f = (self.air[k + aw] - self.air[k]) * 0.24;
+                    self.air[k] += f; self.air[k + aw] -= f;
+                }
+                low |= a < 0.98;
+            }
+            // Fresh air always comes in at the top of the world.
+            self.air[..aw].fill(1.);
+        }
+        if low { self.air_timer = self.air_timer.max(20); }
+    }
+
+    #[inline(always)]
+    fn block(&self, i: usize) -> usize { (i / self.w / BLOCK) * self.aw + (i % self.w) / BLOCK }
+
+    fn use_air(&mut self, i: usize, amount: f32) -> f32 {
+        let b = self.block(i);
+        self.air[b] = (self.air[b] - amount).max(0.);
+        self.air_timer = 240;
+        self.air[b]
+    }
+
+    fn update(&mut self) {
+        let (w, h) = (self.w as isize, self.h as isize);
+        // Start at the floor and work up. `out` steps away from the floor.
+        let (outer, inner, out, side, origin) = match self.gravity {
+            1 => (w - 2, h - 2, 1, w, w + 1),
+            2 => (h - 2, w - 2, w, 1, w + 1),
+            3 => (w - 2, h - 2, -1, w, w + w - 2),
+            _ => (h - 2, w - 2, -w, 1, (h - 2) * w + 1),
+        };
+        let stamp = self.tick as u8;
+        for o in 0..outer {
+            let forward = (self.rand() >> 9) & 1 == 0;
+            let mut n = 0;
+            while n < inner {
+                // Positions count from 1 because of the border.
+                let step = CHUNK as isize - (n + 1) % CHUNK as isize;
+                let len = step.min(inner - n);
+                let first = if forward { n } else { inner - n - 1 };
+                // Backward runs must break on the same chunk edges.
+                let len = if forward { len } else { ((first + 1) % CHUNK as isize + 1).min(inner - n) };
+                let start = origin + o * out + first * side;
+                let c = (start / w) as usize / CHUNK * self.cw + (start % w) as usize / CHUNK;
+                if self.awake[c] != 0 {
+                    let d = if forward { side } else { -side };
+                    for k in 0..len {
+                        let i = (start + k * d) as usize;
+                        let cell = &self.cells[i];
+                        if cell.mat > WALL && cell.stamp != stamp { self.cell(i, -out, side); }
+                    }
+                }
+                n += len;
+            }
+        }
+    }
+
+    // ------------------------------------------------------------- chemistry
+
+    fn cell(&mut self, i: usize, down: isize, side: isize) {
+        let c = self.cells[i];
+        let mt = m(c.mat);
+
+        if let Some(p) = &mt.hot {
+            if c.t > p.t { self.melt(i, p); return; }
+        }
+        if let Some(p) = &mt.cold {
+            if c.t < p.t {
+                self.become_mat(i, p.to);
+                self.cells[i].t += p.latent;
+                if p.to == STONE { self.find(F_ROCK); }
+                return;
+            }
+        }
+        match c.mat {
+            WATER => if self.water(i, c) { return; },
+            ICE => if self.ice(i, c) { return; },
+            STEAM => if c.t < 70. && self.chance(0.03) {
+                self.become_mat(i, WATER);
+                self.find(F_RAIN);
+                return;
+            },
+            FIRE => if self.fire(i, c) { return; },
+            SMOKE => if self.chance(0.25) {
+                self.cells[i].life = c.life.saturating_add(1);
+                self.wake(i);
+                if c.life > 130 { self.become_mat(i, EMPTY); return; }
+            },
+            SALT | LYE | ASH => if self.dissolve(i, c) { return; },
+            _ => {}
+        }
+        if mt.ignite > 0. && self.burn(i, c, mt) { return; }
+        if mt.absorb && self.soak(i, c, down) { return; }
+        if self.react(i, c) { return; }
+
+        if self.gravity == 4 && !matches!(mt.kind, Kind::Fire | Kind::Gas) { return; }
+        match mt.kind {
+            Kind::Powder => self.move_powder(i, mt, down, side),
+            Kind::Liquid => self.move_liquid(i, mt, down, side),
+            Kind::Gas | Kind::Fire => self.move_gas(i, mt, down, side),
+            _ => {}
+        }
+    }
+
+    fn melt(&mut self, i: usize, p: &Phase) {
+        let from = self.cells[i].mat;
+        self.become_mat(i, p.to);
+        self.cells[i].t -= p.latent;
+        match p.to {
+            MOLTENGLASS if from == SAND => self.find(F_GLASS),
+            MOLTENIRON => self.find(F_FORGE),
+            QUICKLIME => {
+                self.find(F_QUICKLIME);
+                if let Some(j) = self.beside(i, EMPTY) { let t = self.cells[i].t * 0.5; self.cells[j] = self.fresh(CO2, t); self.wake(j); }
+            }
+            _ => {}
+        }
+        if from == SAND { self.cells[i].wet = 0; }
+    }
+
+    fn freezing(salt: u8) -> f32 { -(salt as f32) * 0.085 }
+
+    fn water(&mut self, i: usize, c: Cell) -> bool {
+        if c.t > 100. && self.chance((c.t - 100.) * 0.02) {
+            self.boil(i, c);
+            return true;
+        }
+        if c.t < Self::freezing(c.salt) - 1. && self.chance(0.2) {
+            self.become_mat(i, ICE);
+            self.cells[i].t += 6.;
+            if c.dye.iter().any(|&d| d > 60) { self.find(F_COLOURICE); }
+            return true;
+        }
+        let n = self.neighbours();
+        let j = (i as isize + n[(self.rand() >> 7) as usize & 3]) as usize;
+        let b = self.cells[j];
+        if b.mat == WATER {
+            self.blend(i, j, c, b);
+        } else if c.ph < -8 {
+            let mb = m(b.mat);
+            if mb.corrode > 0. {
+                self.wake(i);
+                if self.chance(mb.corrode * -c.ph as f32 / 127.) {
+                    self.cells[i].ph = (c.ph + 40).min(0);
+                    self.cells[i].salt = c.salt.saturating_add(8);
+                    self.cells[i].t += 4.;
+                    match b.mat {
+                        LIMESTONE => self.find(F_FIZZ),
+                        IRON => { self.find(F_HYDROGEN); self.cells[i].dye[2] = c.dye[2].saturating_add(10); self.cells[i].dye[0] = c.dye[0].saturating_add(8); }
+                        RUST => self.cells[i].dye[2] = c.dye[2].saturating_add(24),
+                        _ => {}
+                    }
+                    self.become_mat(j, mb.corrode_to);
+                    self.cells[j].t = c.t + 10.;
+                }
+            }
+        }
+        false
+    }
+
+    /// Two touching cells of water share what is dissolved in them.
+    fn blend(&mut self, i: usize, j: usize, a: Cell, b: Cell) {
+        fn half(a: u8, b: u8) -> (u8, u8) { let s = a as u16 + b as u16; ((s / 2) as u8, (s - s / 2) as u8) }
+        let far = a.salt.abs_diff(b.salt) > 1 || a.ph.abs_diff(b.ph) > 1 || (0..3).any(|k| a.dye[k].abs_diff(b.dye[k]) > 1);
+        if !far { return; }
+        let (mut a, mut b) = (a, b);
+        if a.ph.signum() * b.ph.signum() < 0 {
+            let used = a.ph.unsigned_abs().min(b.ph.unsigned_abs());
+            if used > 10 { self.find(F_NEUTRAL); }
+            for c in [&mut a, &mut b] {
+                c.ph -= c.ph.signum() * used as i8;
+                c.salt = c.salt.saturating_add(used / 3);
+                c.t += used as f32 * 0.3;
+            }
+        }
+        (a.salt, b.salt) = half(a.salt, b.salt);
+        let s = a.ph as i16 + b.ph as i16;
+        (a.ph, b.ph) = ((s / 2) as i8, (s - s / 2) as i8);
+        let hue = |d: [u8; 3]| (0..3).max_by_key(|&k| d[k]).filter(|&k| d[k] > 70);
+        if let (Some(x), Some(y)) = (hue(a.dye), hue(b.dye)) { if x != y { self.find(F_COLOUR); } }
+        for k in 0..3 { (a.dye[k], b.dye[k]) = half(a.dye[k], b.dye[k]); }
+        self.cells[i] = a;
+        self.cells[j] = b;
+        self.wake(i);
+    }
+
+    /// Only the water leaves. What was dissolved stays behind in its neighbours,
+    /// or falls out as a solid when there is no room left.
+    fn boil(&mut self, i: usize, c: Cell) {
+        let (mut salt, mut ph, mut dye) = (c.salt, c.ph, c.dye);
+        for d in self.neighbours() {
+            let j = (i as isize + d) as usize;
+            let b = &mut self.cells[j];
+            if b.mat != WATER { continue; }
+            let k = salt.min(255 - b.salt);
+            b.salt += k; salt -= k;
+            let p = (b.ph as i16 + ph as i16).clamp(-127, 127) as i8;
+            ph -= p - b.ph; b.ph = p;
+            for n in 0..3 { let k = dye[n].min(255 - b.dye[n]); b.dye[n] += k; dye[n] -= k; }
+        }
+        let left = if salt > 70 { SALT } else if ph > 50 { LYE } else { STEAM };
+        if left != STEAM {
+            if let Some(j) = self.beside(i, EMPTY) { self.cells[j] = self.fresh(STEAM, 125.); self.wake(j); }
+            if left == SALT { self.find(F_CRYSTALS); }
+        }
+        self.become_mat(i, left);
+        self.cells[i].t = 118.;
+        self.cells[i].dye = if left == STEAM { [0; 3] } else { dye };
+    }
+
+    fn ice(&mut self, i: usize, c: Cell) -> bool {
+        if c.t > Self::freezing(c.salt) + 1. {
+            self.become_mat(i, WATER);
+            self.cells[i].t = (c.t - 6.).max(Self::freezing(c.salt));
+            return true;
+        }
+        false
+    }
+
+    fn dissolve(&mut self, i: usize, c: Cell) -> bool {
+        if c.mat == SALT && c.t > -21. {
+            if let Some(j) = self.beside(i, ICE) {
+                self.wake(i);
+                if self.cells[j].salt < 110 && self.chance(0.05) {
+                    self.become_mat(j, WATER);
+                    self.cells[j].salt = self.cells[j].salt.saturating_add(140);
+                    if self.cells[j].t < -0.5 { self.find(F_THAW); }
+                    self.become_mat(i, EMPTY);
+                    return true;
+                }
+            }
+        }
+        let Some(j) = self.beside(i, WATER) else { return false };
+        let b = &mut self.cells[j];
+        let ok = match c.mat {
+            SALT if b.salt <= 95 => { b.salt += 160; true }
+            LYE if b.ph <= 20 => {
+                if b.ph < -10 { self.found |= 1 << F_NEUTRAL; }
+                b.ph += 100; b.t += 30.; true
+            }
+            ASH if b.ph < 20 => { b.ph += 12; for d in &mut b.dye { *d = d.saturating_add(14); } true }
+            _ => false,
+        };
+        if !ok { return false; }
+        self.wake(j);
+        if c.mat == SALT { self.find(F_BRINE); }
+        let odds = if c.mat == ASH { 0.02 } else { 0.25 };
+        if !self.chance(odds) {
+            // Not yet: put it back.
+            let b = &mut self.cells[j];
+            match c.mat { SALT => b.salt -= 160, LYE => { b.ph -= 100; b.t -= 30. } _ => { b.ph -= 12; for d in &mut b.dye { *d = d.saturating_sub(14); } } }
+            return false;
+        }
+        self.become_mat(i, EMPTY);
+        true
+    }
+
+    fn soak(&mut self, i: usize, c: Cell, down: isize) -> bool {
+        if c.wet < 40 && c.t < 95. {
+            if let Some(j) = self.beside(i, WATER) {
+                self.wake(i);
+                if self.chance(0.12) {
+                    let b = self.cells[j];
+                    self.cells[i].wet = 250;
+                    for k in 0..3 { self.cells[i].dye[k] = c.dye[k].max(b.dye[k] / 2); }
+                    self.cells[i].salt = c.salt.saturating_add(b.salt / 2);
+                    self.become_mat(j, EMPTY);
+                    self.find(F_WETSAND);
+                    return true;
+                }
+            }
+        }
+        if c.wet == 0 { return false; }
+        // Damp creeps through the sand, a little faster downward.
+        let r = self.rand() >> 5;
+        let j = if r & 7 == 0 { i as isize + down } else { i as isize + self.neighbours()[(r >> 3) as usize & 3] } as usize;
+        let b = self.cells[j];
+        if b.mat == c.mat && c.wet > b.wet.saturating_add(3) {
+            let k = (c.wet - b.wet) / 2;
+            self.cells[i].wet -= k;
+            self.cells[j].wet += k;
+            for n in 0..3 { self.cells[j].dye[n] = b.dye[n].max((c.dye[n] as u16 * 15 / 16) as u8); }
+            self.wake(j);
+        } else if b.mat == EMPTY {
+            let p = if c.t > 90. { 0.3 } else { 0.004 };
+            if self.chance(p) {
+                self.cells[i].wet = c.wet.saturating_sub(30);
+                if c.t > 90. { self.cells[i].t -= 12.; }
+                if c.wet > 200 && c.t > 90. { self.cells[j] = self.fresh(STEAM, 110.); }
+            }
+            self.wake(i);
+        }
+        false
+    }
+
+    fn fire(&mut self, i: usize, c: Cell) -> bool {
+        self.wake(i);
+        let air = self.use_air(i, 0.004);
+        let mut loss = 1;
+        if air < 0.25 { loss = 4; if air < 0.12 { self.find(F_STARVE); } }
+        if c.life <= loss {
+            let smoke = self.chance(0.1);
+            self.become_mat(i, if smoke { SMOKE } else { EMPTY });
+            if smoke { self.cells[i].t = c.t * 0.3; }
+            return true;
+        }
+        self.cells[i].life = c.life - loss;
+        // Flames licking fuel warm it much faster than plain contact.
+        let j = (i as isize + self.neighbours()[(self.rand() >> 7) as usize & 3]) as usize;
+        let ignite = m(self.cells[j].mat).ignite;
+        if ignite > 0. && self.cells[j].t < ignite + 60. {
+            self.cells[j].t += if self.cells[j].mat == HYDROGEN { 600. } else { 45. };
+        }
+        false
+    }
+
+    fn burn(&mut self, i: usize, c: Cell, mt: &Mat) -> bool {
+        let lit = c.flags & BURNING != 0;
+        if !lit {
+            if c.t < mt.ignite || c.wet > 60 { return false; }
+            // Only a surface that touches air can catch. Deeper fuel just gets hot.
+            let Some(face) = self.exposed(i) else { return false };
+            let b = self.block(face);
+            if self.air[b] < 0.2 {
+                // Hot enough to burn, but nothing to burn it with.
+                if mt.charred != 0 { self.wake(i); if self.chance(0.012) { self.char(i, mt); return true; } }
+                return false;
+            }
+            if c.mat == HYDROGEN {
+                self.use_air(face, 0.02);
+                let wet = self.chance(0.3);
+                self.become_mat(i, if wet { STEAM } else { FIRE });
+                self.cells[i].t = if wet { 400. } else { mt.burn_temp };
+                self.cells[i].life = 10;
+                self.find(F_POP);
+                return true;
+            }
+            self.cells[i].flags |= BURNING;
+        }
+        self.wake(i);
+        let Some(face) = self.exposed(i) else { self.cells[i].flags &= !BURNING; return false };
+        let air = self.use_air(face, 0.0025);
+        if air < 0.12 || c.t < mt.ignite * 0.55 {
+            self.cells[i].flags &= !BURNING;
+            if air < 0.12 { self.find(F_STARVE); }
+            return false;
+        }
+        self.cells[i].t += (mt.burn_temp - c.t) * 0.06 * air;
+        if m(c.mat).kind == Kind::Liquid {
+            if let Some(j) = self.beside(i, WATER) {
+                if self.chance(0.3) {
+                    self.become_mat(j, STEAM);
+                    self.cells[j].t = 220.;
+                    self.find(F_OILFIRE);
+                    if let Some(e) = self.beside(i, EMPTY) { self.cells[e] = self.fresh(FIRE, 1000.); self.cells[e].life = 60; }
+                }
+            }
+        } else if self.beside(i, WATER).is_some() && self.chance(0.4) {
+            self.cells[i].t = c.t * 0.5;
+        }
+        if self.beside(i, CO2).is_some() && self.chance(0.3) {
+            self.cells[i].flags &= !BURNING;
+            self.cells[i].t = c.t.min(mt.ignite - 40.);
+            self.find(F_SMOTHER);
+            return false;
+        }
+        if self.chance(mt.flame) {
+            if let Some(j) = self.beside(i, EMPTY) {
+                let smoke = self.chance(mt.smoky * 0.35);
+                let t = if smoke { 200. } else { self.cells[i].t.max(700.) };
+                let mut f = self.fresh(if smoke { SMOKE } else { FIRE }, t);
+                f.salt = c.salt;
+                self.cells[j] = f;
+                self.wake(j);
+            }
+        }
+        if self.chance(mt.burn_rate) {
+            if c.life == 255 {
+                if mt.charred != 0 && air < 0.45 { self.char(i, mt); return true; }
+                let ash = mt.ash != 0 && self.chance(0.3);
+                self.become_mat(i, if ash { mt.ash } else { FIRE });
+                return true;
+            }
+            self.cells[i].life = c.life.saturating_add(2);
+        }
+        false
+    }
+
+    fn char(&mut self, i: usize, mt: &Mat) {
+        self.become_mat(i, mt.charred);
+        self.find(F_CHARCOAL);
+    }
+
+    fn react(&mut self, i: usize, c: Cell) -> bool {
+        let n = self.neighbours();
+        let j = (i as isize + n[(self.rand() >> 11) as usize & 3]) as usize;
+        let b = self.cells[j];
+        // Rows are "a then b"; look the pair up both ways round.
+        let (mut ia, mut ib) = (i, j);
+        let mut k = self.lookup[c.mat as usize * NMAT + b.mat as usize];
+        if k == 255 {
+            k = self.lookup[b.mat as usize * NMAT + c.mat as usize];
+            if k == 255 { return false; }
+            (ia, ib) = (j, i);
+        }
+        let r = &REACTIONS[k as usize];
+        let (ca, cb) = (self.cells[ia], self.cells[ib]);
+        if ca.t < r.min || ca.t > r.max { return false; }
+        self.wake(i);
+        let p = r.chance * (1. + r.salt_boost * cb.salt as f32 / 255.);
+        if !self.chance(p) { return false; }
+        if r.to_a != ca.mat { self.become_mat(ia, r.to_a); }
+        if r.to_b != cb.mat { self.become_mat(ib, r.to_b); }
+        // Quenching cools towards lukewarm, never past it into deep cold.
+        self.cells[ia].t = if r.heat_a < 0. { (ca.t + r.heat_a).max(ca.t.min(110.)) } else { ca.t + r.heat_a };
+        self.cells[ib].t = if r.set_b > -900. { r.set_b } else { cb.t + r.heat_b };
+        self.find(r.find);
+        true
+    }
+
+    // -------------------------------------------------------------- movement
+
+    #[inline(always)]
+    fn weight(c: &Cell) -> f32 { m(c.mat).density + if c.mat == WATER { c.salt as f32 * 0.6 } else { 0. } }
+
+    /// Can `a` push into the cell at `j`?
+    #[inline(always)]
+    fn passes(&self, a: &Cell, j: usize) -> bool {
+        let b = &self.cells[j];
+        match m(b.mat).kind {
+            Kind::Empty => true,
+            Kind::Gas | Kind::Fire => m(a.mat).density > m(b.mat).density,
+            Kind::Liquid => Self::weight(a) > Self::weight(b) + 40.,
+            Kind::Wall => self.open_edges && self.is_border(j),
+            _ => false,
+        }
+    }
+
+    /// Swap two cells, or drop the first out of the world at an open edge.
+    #[inline(always)]
+    fn go(&mut self, i: usize, j: usize) -> bool {
+        self.wake(i);
+        if self.cells[j].mat == WALL {
+            self.cells[i] = AIR;
+            self.cells[i].t = self.ambient;
+            return false;
+        }
+        self.wake(j);
+        self.cells.swap(i, j);
+        true
+    }
+
+    fn move_powder(&mut self, i: usize, mt: &Mat, down: isize, side: isize) {
+        let mut c = self.cells[i];
+        let mut i = i;
+        c.vel = (c.vel + 1).min(20);
+        let steps = 1 + c.vel / 4;
+        let mut moved = false;
+        for _ in 0..steps {
+            let j = (i as isize + down) as usize;
+            if self.passes(&c, j) {
+                let liquid = m(self.cells[j].mat).kind == Kind::Liquid;
+                if liquid { c.vel = 0; if self.chance(0.45) { self.wake(i); moved = true; break; } }
+                if !self.go(i, j) { return; }
+                i = j;
+                moved = true;
+                if liquid { break; }
+                continue;
+            }
+            let sticky = c.wet > 40 && !(self.chance(0.3) && self.beside(i, WATER).is_some());
+            if !sticky {
+                let s = if self.rand() & 256 == 0 { side } else { -side };
+                for s in [s, -s] {
+                    let (a, b) = ((i as isize + s) as usize, (i as isize + s + down) as usize);
+                    if self.passes(&c, a) && self.passes(&c, b) {
+                        self.wake(i);
+                        if self.chance(mt.slide) {
+                            if !self.go(i, b) { return; }
+                            i = b;
+                            moved = true;
+                        }
+                        break;
+                    }
+                }
+            }
+            c.vel /= 2;
+            break;
+        }
+        let e = &mut self.cells[i];
+        e.vel = if moved { c.vel } else { 0 };
+        e.stamp = self.tick as u8;
+    }
+
+    fn move_liquid(&mut self, i: usize, mt: &Mat, down: isize, side: isize) {
+        let mut c = self.cells[i];
+        let mut i = i;
+        if mt.visc > 0. && self.chance(mt.visc) {
+            if self.passes(&c, (i as isize + down) as usize) { self.wake(i); }
+            return;
+        }
+        c.vel = (c.vel + 1).min(20);
+        let mut fell = false;
+        for _ in 0..1 + c.vel / 4 {
+            let j = (i as isize + down) as usize;
+            if !self.passes(&c, j) { break; }
+            let liquid = m(self.cells[j].mat).kind == Kind::Liquid;
+            if !self.go(i, j) { return; }
+            i = j;
+            fell = true;
+            if liquid { break; }
+        }
+        if !fell {
+            c.vel = 0;
+            // Keep drifting the same way until something is in the way: this is
+            // what lets a pool find its level instead of stopping in steps.
+            let s = if c.flags & DRIFT == 0 { side } else { -side };
+            let pushed = m(self.cells[(i as isize - down) as usize].mat).kind == Kind::Liquid;
+            'dirs: for s in [s, -s] {
+                let mut last = i;
+                for k in 1..=mt.flow as isize {
+                    let a = (i as isize + s * k) as usize;
+                    if !self.passes(&c, a) { break; }
+                    if self.cells[a].mat == WALL { self.go(i, a); return; }
+                    let b = (a as isize + down) as usize;
+                    if self.passes(&c, b) {
+                        if !self.go(i, b) { return; }
+                        i = b;
+                        break 'dirs;
+                    }
+                    last = a;
+                    // Slide past other liquids one cell at a time.
+                    if m(self.cells[a].mat).kind == Kind::Liquid { break; }
+                }
+                if last != i {
+                    // Drifting on a flat surface doesn't count as a change, so
+                    // still water can fall asleep.
+                    if pushed { self.wake(i); self.wake(last); }
+                    self.cells.swap(i, last);
+                    i = last;
+                    break;
+                }
+                c.flags ^= DRIFT;
+            }
+        }
+        let e = &mut self.cells[i];
+        e.vel = c.vel;
+        e.flags = c.flags;
+        e.stamp = self.tick as u8;
+    }
+
+    fn move_gas(&mut self, i: usize, mt: &Mat, down: isize, side: isize) {
+        let c = self.cells[i];
+        self.wake(i);
+        let r = self.rand();
+        let light = mt.density < 1.2;
+        let up = if light { -down } else { down };
+        let s = if r & 1 == 0 { side } else { -side };
+        let tries = match (r >> 1) & 7 {
+            _ if self.gravity == 4 => [s, down, -s],
+            0..=2 => [up, up + s, s],
+            3..=4 => [up + s, s, up],
+            _ => [s, up, -s],
+        };
+        for d in tries {
+            let j = (i as isize + d) as usize;
+            let b = self.cells[j];
+            let mb = m(b.mat);
+            let ok = match mb.kind {
+                Kind::Empty => true,
+                Kind::Gas | Kind::Fire => b.mat != c.mat && d == up && (mt.density < mb.density) == light,
+                Kind::Liquid => light && d == up && r & 0x700 != 0,
+                Kind::Wall => self.open_edges && self.is_border(j),
+                _ => false,
+            };
+            // No squeezing diagonally between two solid corners.
+            let corner = d == up + s && !matches!(m(self.cells[(i as isize + s) as usize].mat).kind, Kind::Empty | Kind::Gas | Kind::Fire)
+                && !matches!(m(self.cells[(i as isize + up) as usize].mat).kind, Kind::Empty | Kind::Gas | Kind::Fire);
+            if ok && !corner {
+                if self.go(i, j) { self.cells[j].stamp = self.tick as u8; }
+                return;
+            }
+        }
+        // Bubbles of heavy gas still have to climb out of a liquid.
+        if !light {
+            let j = (i as isize - down) as usize;
+            if m(self.cells[j].mat).kind == Kind::Liquid && self.go(i, j) { self.cells[j].stamp = self.tick as u8; }
+        }
+    }
+
+    // ---------------------------------------------------------------- brush
+
+    /// Draw a capsule from one point to another, in world coordinates.
+    #[allow(clippy::too_many_arguments)]
+    pub fn paint(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, square: bool, over: bool, density: f32, brush: Cell) {
+        self.each(x0, y0, x1, y1, r, square, |w, i| {
+            let b = w.cells[i];
+            if brush.mat == WATER && b.mat == WATER && brush.dye != [0; 3] {
+                w.cells[i].dye = brush.dye;
+                w.wake(i);
+                return;
+            }
+            let free = matches!(m(b.mat).kind, Kind::Empty | Kind::Fire) || (m(b.mat).kind == Kind::Gas && b.mat != brush.mat);
+            if !(free || over && b.mat != brush.mat) || !w.chance(density) { return; }
+            let f = w.fresh(brush.mat, brush.t);
+            w.cells[i] = Cell { salt: brush.salt, ph: brush.ph, dye: brush.dye, ..f };
+            w.wake(i);
+        });
+    }
+
+    /// Tools: 1 erase, 2 heat, 3 cool, 4 stir.
+    #[allow(clippy::too_many_arguments)]
+    pub fn tool(&mut self, tool: u8, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, square: bool, power: f32) {
+        self.each(x0, y0, x1, y1, r, square, |w, i| {
+            match tool {
+                1 => { w.cells[i] = AIR; w.cells[i].t = w.ambient; }
+                2 => w.cells[i].t = (w.cells[i].t + 14. * power).min(3000.),
+                3 => w.cells[i].t = (w.cells[i].t - 8. * power).max(-200.),
+                _ => {
+                    let d = w.neighbours()[(w.rand() >> 6) as usize & 3];
+                    let j = (i as isize + d) as usize;
+                    let loose = |c: u8| !matches!(m(c).kind, Kind::Solid | Kind::Wall);
+                    if loose(w.cells[i].mat) && loose(w.cells[j].mat) { w.cells.swap(i, j); w.wake(j); }
+                }
+            }
+            w.wake(i);
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn each(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, square: bool, mut f: impl FnMut(&mut World, usize)) {
+        let lo = |a: f32, b: f32| (a.min(b) - r).floor().max(0.) as usize + 1;
+        let hi = |a: f32, b: f32, n: usize| ((a.max(b) + r).ceil().max(-1.) + 1.).min(n as f32 - 2.) as usize;
+        let (dx, dy) = (x1 - x0, y1 - y0);
+        let len = (dx * dx + dy * dy).max(1e-6);
+        for y in lo(y0, y1)..=hi(y0, y1, self.h) {
+            for x in lo(x0, x1)..=hi(x0, x1, self.w) {
+                let (px, py) = (x as f32 - 0.5 - x0, y as f32 - 0.5 - y0);
+                let k = ((px * dx + py * dy) / len).clamp(0., 1.);
+                let (ex, ey) = ((px - k * dx).abs(), (py - k * dy).abs());
+                if if square { ex <= r && ey <= r } else { ex * ex + ey * ey <= r * r } {
+                    f(self, y * self.w + x);
+                }
+            }
+        }
+    }
+
+    /// Change the canvas size, keeping the scene centred and standing on the floor.
+    pub fn resized(&self, iw: usize, ih: usize) -> World {
+        let mut n = World::new(iw, ih, self.open_edges);
+        n.gravity = self.gravity;
+        n.ambient = self.ambient;
+        n.found = self.found;
+        n.rng = self.rng;
+        n.tick = self.tick;
+        let dx = (iw as isize - (self.w as isize - 2)) / 2;
+        let dy = ih as isize - (self.h as isize - 2);
+        for y in 1..self.h - 1 { for x in 1..self.w - 1 {
+            let (nx, ny) = (x as isize + dx, y as isize + dy);
+            if nx >= 1 && ny >= 1 && nx < n.w as isize - 1 && ny < n.h as isize - 1 {
+                n.cells[ny as usize * n.w + nx as usize] = self.cells[y * self.w + x];
+            }
+        }}
+        n
+    }
+}

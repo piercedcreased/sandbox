@@ -1,0 +1,17 @@
+{
+  "appId": "com.piercedcreased.sandbox",
+  "productName": "SANDBOX",
+  "directories": { "output": "release", "buildResources": "build" },
+  "files": ["app/**", "dist/**", "package.json"],
+  "electronLanguages": ["en-US"],
+  "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "icon": "build/icon.png" },
+  "nsis": {
+    "oneClick": true,
+    "perMachine": false,
+    "artifactName": "SANDBOX-Setup.${ext}",
+    "createDesktopShortcut": true,
+    "shortcutName": "SANDBOX",
+    "deleteAppDataOnUninstall": false
+  },
+  "publish": { "provider": "github", "owner": "piercedcreased", "repo": "sandbox", "releaseType": "release" }
+}
