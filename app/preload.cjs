@@ -10,5 +10,6 @@ contextBridge.exposeInMainWorld("shell", {
       try { await f(); } finally { ipcRenderer.send("saved"); }
     });
   },
+  check: () => ipcRenderer.send("check"),
   restart: () => ipcRenderer.send("restart"),
 });

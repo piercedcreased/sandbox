@@ -1,16 +1,18 @@
 const { app, BrowserWindow, ipcMain, Menu, shell } = require("electron");
-const { autoUpdater } = require("electron-updater");
-const fs = require("node:fs");
 const path = require("node:path");
 
 // Must match appId in electron-builder.json. Windows ties the taskbar pin to
 // this id, so changing it would break every pin already out there.
 app.setAppUserModelId("com.piercedcreased.sandbox");
 
-const HOUR = 60 * 60 * 1000;
+const updates = require("./updater.cjs");
 let win = null;
+let game = null;
+let updater = null;
 let status = { state: "checking" };
-let restarting = false;
+/** Set once the window may really close. */
+let leaving = false;
+let saving = null;
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else app.whenReady().then(open);
@@ -39,56 +41,65 @@ function open() {
     if (input.type === "keyDown" && input.key === "F11") win.setFullScreen(!win.isFullScreen());
     if (input.type === "keyDown" && input.key === "F12") win.webContents.toggleDevTools();
   });
-  // Save the open scene before the window goes, so an update never loses it.
-  let saved = false;
   win.on("close", (e) => {
-    if (saved) return;
+    if (leaving) return;
     e.preventDefault();
-    saved = true;
-    const done = () => {
-      ipcMain.removeListener("saved", done);
-      clearTimeout(limit);
-      if (restarting) autoUpdater.quitAndInstall(true, true);
-      else if (win) win.close();
-    };
-    const limit = setTimeout(done, 4000);
-    ipcMain.once("saved", done);
-    win.webContents.send("save");
+    saveScene().then(() => { leaving = true; win?.close(); });
   });
   win.on("closed", () => { win = null; });
-  win.loadFile(path.join(__dirname, "..", "dist", "index.html"));
-  watchForUpdates();
+
+  ipcMain.on("status", (e) => { alive(); e.sender.send("update", status); });
+  ipcMain.on("check", () => updater?.check());
+  ipcMain.on("restart", restart);
+  load(updates.newest());
+  updater = updates.start(() => game.version, (s) => { status = s; win?.webContents.send("update", s); });
 }
 
-function report(next) {
-  status = next;
-  win?.webContents.send("update", status);
+let alive = () => {};
+function load(next) {
+  game = next;
+  // A downloaded game that doesn't come up is dropped for the built-in one.
+  let timer;
+  const fail = () => { alive(); if (win) { updates.reject(next.version); load(updates.builtIn); } };
+  alive = () => { clearTimeout(timer); win?.webContents.off("render-process-gone", fail); alive = () => {}; };
+  if (next !== updates.builtIn) {
+    timer = setTimeout(fail, 20000);
+    win.webContents.once("render-process-gone", fail);
+  }
+  win.loadFile(next.file).catch(() => {});
 }
 
-function watchForUpdates() {
-  ipcMain.on("status", (e) => e.sender.send("update", status));
-  ipcMain.on("restart", () => { restarting = true; win?.close(); });
-  // A short log beside the saves, so a failed update can be explained.
-  const file = path.join(app.getPath("userData"), "update.log");
-  fs.writeFileSync(file, "");
-  const log = (level) => (m) => fs.appendFile(file, `${new Date().toISOString()} ${level} ${m?.stack ?? m}\n`, () => {});
-  autoUpdater.logger = { info: log("info"), warn: log("warn"), error: log("error"), debug: () => {} };
-  if (!app.isPackaged) return report({ state: "current" });
-  // Downloads quietly, then installs when the game closes.
-  autoUpdater.autoDownload = true;
-  autoUpdater.autoInstallOnAppQuit = true;
-  autoUpdater.on("update-available", (i) => report({ state: "downloading", version: i.version }));
-  autoUpdater.on("update-not-available", () => report({ state: "current" }));
-  autoUpdater.on("update-downloaded", (i) => report({ state: "ready", version: i.version }));
-  autoUpdater.on("error", () => { if (status.state !== "ready") report({ state: "offline" }); });
-  // Try again soon after a failure: the PC may have only just come online.
-  const check = async () => {
-    let wait = HOUR;
-    try {
-      const found = await autoUpdater.checkForUpdates();
-      await found?.downloadPromise;
-    } catch { wait = 60 * 1000; }
-    setTimeout(check, wait);
-  };
-  check();
+/** Ask the game to store the open scene. Every caller shares one save. */
+function saveScene() {
+  saving ??= new Promise((done) => {
+    const limit = setTimeout(finish, 4000);
+    function finish() {
+      clearTimeout(limit);
+      ipcMain.removeListener("saved", finish);
+      saving = null;
+      done();
+    }
+    ipcMain.once("saved", finish);
+    win.webContents.send("save");
+  });
+  return saving;
+}
+
+let restarting = false;
+async function restart() {
+  // A double-click must not start this twice, or closing would win the race
+  // and the game would update without opening again.
+  const ready = updater?.ready();
+  if (restarting || !ready || !win) return;
+  restarting = true;
+  await saveScene();
+  if (ready.kind === "quick") {
+    updater.used();
+    restarting = false;
+    status = { state: "current" };
+    if (win) load(updates.newest());
+  } else {
+    leaving = true;
+    updater.install();
+  }
 }

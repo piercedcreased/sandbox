@@ -32,8 +32,8 @@ jobs:
       - name: Build the installer
         run: npm run dist
       - name: Build an older version to update from
-        run: npx electron-builder --win --publish never "-c.extraMetadata.version=0.0.1" "-c.directories.output=release-old"
-      - name: Install the old version, pin it, and let it update itself
+        run: npx electron-builder --win --publish never "-c.extraMetadata.version=0.0.1" "-c.extraMetadata.shell=1" "-c.directories.output=release-old"
+      - name: Let installed copies update themselves
         run: ./scripts/test-update.ps1
       - uses: actions/upload-artifact@v4
         if: always()
@@ -41,7 +41,8 @@ jobs:
           name: SANDBOX
           path: |
             release/SANDBOX-Setup.exe
-            update-test/
+            update-test/*.png
+            update-test/*.log
       - name: Publish
         if: github.ref == 'refs/heads/main'
         env:
@@ -50,4 +51,4 @@ jobs:
           $version = (Get-Content package.json | ConvertFrom-Json).version
           gh release view "v$version" *> $null
           if ($LASTEXITCODE -eq 0) { Write-Host "v$version is already out"; exit 0 }
-          gh release create "v$version" release/SANDBOX-Setup.exe release/SANDBOX-Setup.exe.blockmap release/latest.yml --target $env:GITHUB_SHA --title "SANDBOX $version" --notes-file CHANGELOG.md
+          gh release create "v$version" release/SANDBOX-Setup.exe release/SANDBOX-Setup.exe.blockmap release/latest.yml release/game.html release/game.json --target $env:GITHUB_SHA --title "SANDBOX $version" --notes-file CHANGELOG.md

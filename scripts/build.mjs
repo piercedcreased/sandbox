@@ -1,5 +1,6 @@
 // Compiles the engine and packs the whole interface into one HTML file.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import esbuild from "esbuild";
 
@@ -17,4 +18,9 @@ const html = readFileSync("src/index.html", "utf8")
   .replace("/*JS*/", () => js.replaceAll("</script", "<\\/script"));
 mkdirSync("dist", { recursive: true });
 writeFileSync("dist/index.html", html);
+// What installed copies read to find a new game. Kept out of the app package.
+const { version, shell } = JSON.parse(readFileSync("package.json", "utf8"));
+mkdirSync("release", { recursive: true });
+writeFileSync("release/game.html", html);
+writeFileSync("release/game.json", JSON.stringify({ version, shell, sha512: createHash("sha512").update(html).digest("base64") }));
 console.log(`dist/index.html ${(html.length / 1024).toFixed(0)} KB`);

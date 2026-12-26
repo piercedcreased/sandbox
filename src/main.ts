@@ -5,7 +5,8 @@ import { starterScene } from "./starter";
 import discoveries from "../data/discoveries.json";
 import pkg from "../package.json";
 
-interface Shell { onUpdate(f: (s: { state: string; version?: string }) => void): void; onSave(f: () => Promise<void>): void; restart(): void }
+interface UpdateStatus { state: "checking" | "current" | "downloading" | "ready" | "offline"; version?: string }
+interface Shell { onUpdate(f: (s: UpdateStatus) => void): void; check(): void; onSave(f: () => Promise<void>): void; restart(): void }
 declare global { interface Window { shell?: Shell } }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -113,18 +114,18 @@ function drawCursor(d: number) {
   const size = whole ? Math.max(16, Math.ceil(d) + 4) : 16, mid = size / 2;
   const c = el("canvas", { width: Math.round(size * dpr), height: Math.round(size * dpr) }), g = c.getContext("2d")!;
   g.scale(c.width / size, c.height / size);
-  const line = (dark: boolean, path: () => void) => {
-    g.strokeStyle = dark ? "rgb(0 0 0 / .7)" : "#fff";
-    g.lineWidth = dark ? 3 : 1;
-    g.beginPath();
-    path();
-    g.stroke();
-  };
-  const cross = () => { g.moveTo(mid - 3, mid); g.lineTo(mid + 3, mid); g.moveTo(mid, mid - 3); g.lineTo(mid, mid + 3); };
-  const edge = () => { if (S.square) g.rect(mid - d / 2, mid - d / 2, d, d); else g.arc(mid, mid, d / 2, 0, Math.PI * 2); };
-  // On a tiny brush the cross would hide the outline.
-  const shapes = whole ? (d < 14 ? [edge] : [edge, cross]) : [cross];
-  for (const dark of [true, false]) for (const s of shapes) line(dark, s);
+  // A small brush is a solid dot. From 10px it opens up into a hollow outline.
+  const hollow = whole && d >= 10, w = hollow ? d : Math.max(5, whole ? d : 5);
+  g.beginPath();
+  if (S.square) g.rect(mid - w / 2, mid - w / 2, w, w);
+  else g.arc(mid, mid, w / 2, 0, Math.PI * 2);
+  g.strokeStyle = "rgb(0 0 0 / .7)";
+  g.lineWidth = hollow ? 3 : 2;
+  g.stroke();
+  g.strokeStyle = g.fillStyle = "#fff";
+  g.lineWidth = 1;
+  if (hollow) g.stroke();
+  else g.fill();
   canvas.style.cursor = `image-set(url(${c.toDataURL()}) ${dpr}x) ${Math.floor(mid)} ${Math.floor(mid)}, crosshair`;
 }
 
@@ -410,10 +411,30 @@ function buildOptions() {
     el("h3", {}, "Keys"),
     el("p", {}, "Space pauses, full stop steps once, hold R to rewind, Ctrl+Z undoes. The wheel or [ and ] change brush size. Right-click erases, middle-click picks a material, hold Shift for a straight line. L changes the look, E picks the eraser."),
     el("h3", {}, "Version"),
-    el("p", { id: "version" }, versionText),
+    el("p", { id: "version" }),
+    el("button", { id: "check" }),
   );
+  drawUpdate();
 }
-let versionText = `SANDBOX ${pkg.version}`;
+
+let update: UpdateStatus | null = null;
+function drawUpdate() {
+  const text = update && {
+    checking: "Checking for updates.", current: "You have the latest version.", downloading: `Downloading version ${update.version}.`,
+    ready: `Version ${update.version} is ready and installs when you close the game.`, offline: "Couldn't reach GitHub. It will try again in a minute.",
+  }[update.state];
+  $("version").textContent = `SANDBOX ${pkg.version}. ${text ?? ""}`;
+  const ready = update?.state === "ready", button = $<HTMLButtonElement>("check");
+  button.hidden = !window.shell;
+  button.textContent = ready ? "Restart now" : "Check for updates";
+  button.disabled = update?.state === "checking" || update?.state === "downloading";
+  button.onclick = () => (ready ? window.shell!.restart() : window.shell!.check());
+  $("update").hidden = !ready;
+  if (ready) {
+    $("update").querySelector("span")!.textContent = `Version ${update!.version} is ready`;
+    $("update").querySelector("button")!.onclick = () => window.shell!.restart();
+  }
+}
 
 // ------------------------------------------------------------------ scenes
 
@@ -509,17 +530,8 @@ async function start() {
   setInterval(() => { if (document.hidden && S.background && !paused) for (let i = 0; i < 60 * (S.speed || 1); i++) tick(); }, 1000);
 
   window.shell?.onUpdate((u) => {
-    versionText = `SANDBOX ${pkg.version}. ` + ({
-      checking: "Checking for updates.", current: "Up to date.", downloading: `Downloading version ${u.version}.`,
-      ready: `Version ${u.version} is ready and installs when you close the game.`, offline: "Couldn't reach GitHub. It will try again later.",
-    }[u.state] ?? "");
-    const v = document.getElementById("version");
-    if (v) v.textContent = versionText;
-    if (u.state === "ready") {
-      $("update").hidden = false;
-      $("update").querySelector("span")!.textContent = `Version ${u.version} is ready`;
-      $("update").querySelector("button")!.onclick = () => window.shell!.restart();
-    }
+    update = u;
+    drawUpdate();
   });
   window.shell?.onSave(() => { dirty = true; return autosave(); });
   requestAnimationFrame((t) => { last = paceAt = t; frame(t); });

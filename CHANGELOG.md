@@ -1,6 +1,7 @@
-**One cursor that keeps up**
+**Fast updates, and a dot for a cursor**
 
-- The brush circle and the pointer are now a single cursor moved by Windows itself, so one can't trail behind the other.
-- It is plain white with a dark edge and no longer changes colour with whatever is underneath.
-- For very large brushes the circle shows when the pointer stops.
-- You can turn the circle off under Options, Show brush outline.
+- From this version on, most updates are under 1 MB and switch over in about a second, without reinstalling.
+- Fixed Restart now sometimes not reopening the game: a double-click could cancel the reopening.
+- When a bigger update does need the installer, a small progress window shows.
+- The pointer is a little dot that grows into a hollow circle as the brush gets bigger.
+- Options has a Check for updates button.

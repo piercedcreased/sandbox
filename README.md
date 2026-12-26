@@ -4,7 +4,7 @@ A falling-sand game where materials really mix. Water carries salt, acid, lye an
 
 ## Download
 
-**[Download SANDBOX for Windows](https://github.com/piercedcreased/sandbox/releases/latest/download/SANDBOX-Setup.exe)** and run it. That is the only download you need: the game fetches new versions by itself and installs them when you close it. Shortcuts and taskbar pins keep working.
+**[Download SANDBOX for Windows](https://github.com/piercedcreased/sandbox/releases/latest/download/SANDBOX-Setup.exe)** and run it. That is the only download you need: the game fetches new versions by itself. **Restart now** switches to a new version at once, or it happens the next time you open the game. Shortcuts and taskbar pins keep working.
 
 Windows may say it doesn't recognise the app, because it isn't signed with a paid certificate. Choose **More info**, then **Run anyway**.
 
@@ -28,4 +28,6 @@ Windows may say it doesn't recognise the app, because it isn't signed with a pai
 
 You need Node 22 and Rust with the `wasm32-unknown-unknown` target. Then `npm install`, `npm run dev` to play and `npm test` for the engine tests.
 
-To release, raise the version in `package.json`, describe the change in `CHANGELOG.md` and push to `main`. The build installs an old copy, lets it update itself and checks that the taskbar pin still works before anything is published.
+Installed copies normally fetch only the game itself, which is under 1 MB. If you change anything in `app/`, the Electron version or `electron-builder.json`, also raise `shell` in `package.json`: that makes them run the full installer instead.
+
+To release, raise the version in `package.json`, describe the change in `CHANGELOG.md` and push to `main`. Before anything is published, the build installs an old copy on Windows and checks both kinds of update and the taskbar pin.
