@@ -1,7 +1,11 @@
 name: Build and release
 
-# Every push is built and tested. When the version in package.json has no
-# release yet, a push to main publishes one, and installed copies pick it up.
+# A push to main publishes a release when package.json has a new version.
+#
+# Most releases only change the game: "quick" tests it and publishes it beside
+# the installer from the last release, which fetches the new game by itself.
+# When "shell" in package.json went up, "full" builds a new installer and
+# proves on Windows that installed copies can update to it.
 on:
   push:
   workflow_dispatch:
@@ -12,8 +16,58 @@ permissions:
 concurrency:
   group: release-${{ github.ref }}
 
+env:
+  GH_TOKEN: ${{ github.token }}
+
 jobs:
-  windows:
+  quick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      full: ${{ steps.plan.outputs.full }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            engine/target
+          key: engine-${{ hashFiles('engine/**', 'data/**') }}
+          restore-keys: engine-
+      - run: rustup target add wasm32-unknown-unknown
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+      - name: Decide what this release needs
+        id: plan
+        run: |
+          version=$(jq -r .version package.json)
+          if [ "$GITHUB_REF" != refs/heads/main ]; then echo "full=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if gh release view "v$version" > /dev/null 2>&1; then echo "v$version is already out"; exit 0; fi
+          mkdir last
+          gh release download --dir last --pattern game.json || echo '{"shell":0}' > last/game.json
+          if [ "$(jq .shell last/game.json)" = "$(jq .shell package.json)" ]; then
+            echo "quick=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "full=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Publish the new game
+        if: steps.plan.outputs.quick == 'true'
+        run: |
+          version=$(jq -r .version package.json)
+          gh release download --dir last --pattern 'SANDBOX-Setup.exe*' --pattern latest.yml
+          gh release create "v$version" release/game.html release/game.json last/SANDBOX-Setup.exe last/SANDBOX-Setup.exe.blockmap last/latest.yml --target "$GITHUB_SHA" --title "SANDBOX $version" --notes-file CHANGELOG.md
+
+  full:
+    needs: quick
+    if: needs.quick.outputs.full == 'true'
     runs-on: windows-latest
     timeout-minutes: 40
     defaults:
@@ -27,8 +81,6 @@ jobs:
           cache: npm
       - run: rustup target add wasm32-unknown-unknown
       - run: npm ci
-      - run: npm run check
-      - run: npm test
       - name: Build the installer
         run: npm run dist
       - name: Build an older version to update from
@@ -45,10 +97,6 @@ jobs:
             update-test/*.log
       - name: Publish
         if: github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           $version = (Get-Content package.json | ConvertFrom-Json).version
-          gh release view "v$version" *> $null
-          if ($LASTEXITCODE -eq 0) { Write-Host "v$version is already out"; exit 0 }
           gh release create "v$version" release/SANDBOX-Setup.exe release/SANDBOX-Setup.exe.blockmap release/latest.yml release/game.html release/game.json --target $env:GITHUB_SHA --title "SANDBOX $version" --notes-file CHANGELOG.md
