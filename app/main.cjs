@@ -81,7 +81,14 @@ function watchForUpdates() {
   autoUpdater.on("update-not-available", () => report({ state: "current" }));
   autoUpdater.on("update-downloaded", (i) => report({ state: "ready", version: i.version }));
   autoUpdater.on("error", () => { if (status.state !== "ready") report({ state: "offline" }); });
-  const check = () => autoUpdater.checkForUpdates().catch(() => {});
+  // Try again soon after a failure: the PC may have only just come online.
+  const check = async () => {
+    let wait = HOUR;
+    try {
+      const found = await autoUpdater.checkForUpdates();
+      await found?.downloadPromise;
+    } catch { wait = 60 * 1000; }
+    setTimeout(check, wait);
+  };
   check();
-  setInterval(check, HOUR);
 }

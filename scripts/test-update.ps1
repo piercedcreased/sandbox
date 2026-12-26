@@ -32,6 +32,7 @@ $feed = Join-Path (Split-Path $exe) "resources\app-update.yml"
 $cache = (Get-Content $feed | Select-String "updaterCacheDirName").Line
 Set-Content $feed "provider: generic`nurl: http://127.0.0.1:8099`n$cache"
 $server = Start-Process python -ArgumentList "-m", "http.server", "8099", "--bind", "127.0.0.1", "--directory", "release" -PassThru -NoNewWindow -RedirectStandardOutput update-test/server.log -RedirectStandardError update-test/server-err.log
+Wait-Until "update server answers" 60 { try { (Invoke-WebRequest http://127.0.0.1:8099/latest.yml).StatusCode -eq 200 } catch { $false } }
 
 # A taskbar pin is a shortcut in this folder.
 $pins = "$env:APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"
