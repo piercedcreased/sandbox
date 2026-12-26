@@ -37,6 +37,9 @@ function open() {
     return { action: "deny" };
   });
   win.webContents.on("will-navigate", (e) => e.preventDefault());
+  // The side buttons of a mouse mean back and forward. After an update that
+  // would leave the game for the previous version, or for a blank page.
+  win.webContents.on("did-navigate", () => win?.webContents.navigationHistory.clear());
   win.webContents.on("before-input-event", (e, input) => {
     if (input.type === "keyDown" && input.key === "F11") win.setFullScreen(!win.isFullScreen());
     if (input.type === "keyDown" && input.key === "F12") win.webContents.toggleDevTools();

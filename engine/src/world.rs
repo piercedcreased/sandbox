@@ -27,7 +27,11 @@ pub const FLAMES: usize = 10;
 pub const MAGMA: usize = 11;
 pub const RAINING: usize = 12;
 pub const WHOOSH: usize = 13;
-pub const SOUNDS: usize = 14;
+pub const BOOM: usize = 14;
+pub const SOUNDS: usize = 15;
+
+/// On fire: only for show, as in a firework. It lights nothing.
+pub const SHOW: u8 = 16;
 
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -80,6 +84,27 @@ pub struct World {
     pub color: Vec<u8>,
     pub data: Vec<u8>,
     lookup: Vec<u8>,
+    /// A fixed number of places; a creature keeps the same one all its life.
+    pub creatures: Vec<Creature>,
+    /// Room for creatures.rs to work in, kept to save allocating every tick.
+    pub(crate) holes: Vec<usize>,
+    pub(crate) art: Vec<(i32, i32, [u8; 3], u8)>,
+    pub flying: Vec<Flying>,
+    /// Blasts waiting for the end of the tick: where and how big.
+    pub(crate) pending: Vec<(usize, f32)>,
+    /// Where walls may have come loose: left, top, right, bottom.
+    pub(crate) shaken: Option<[usize; 4]>,
+    pub(crate) shaken_at: u32,
+    /// The same for supports lost to fire.
+    pub(crate) burnt: Option<[usize; 4]>,
+    pub(crate) pieces: Vec<Piece>,
+    /// When to look again whether burning powder is shut in.
+    pub(crate) next_look: u32,
+    /// Blasts since the interface last asked: x, y and size.
+    pub booms: Vec<[f32; 3]>,
+    pub extras: Vec<u8>,
+    /// For scenes from an older version: which material each number means now.
+    pub renamed: [u8; 256],
 }
 
 #[inline(always)]
@@ -108,6 +133,8 @@ impl World {
             air: vec![1.; aw * ah], air_open: vec![0; aw * ah], aw, ah, air_timer: 0,
             tick: 0, rng: 0x9E3779B9, ambient: 20., gravity: 0, down: 0, open_edges, found: 0, sounds: [0.; SOUNDS],
             color: vec![0; iw * ih * 4], data: vec![0; iw * ih * 4], lookup,
+            creatures: vec![creatures::NOBODY; MAX_CREATURES], holes: vec![], art: vec![], flying: vec![], pending: vec![],
+            shaken: None, shaken_at: 0, burnt: None, pieces: vec![], next_look: 0, booms: vec![], extras: vec![], renamed: std::array::from_fn(|k| k as u8),
         };
         world.set_edges(open_edges);
         world
@@ -190,7 +217,22 @@ impl World {
     }
 
     /// An adjacent cell that air can reach. Gas touches itself, so it counts.
+    /// Air also finds its way between lumps of charcoal.
     fn exposed(&mut self, i: usize) -> Option<usize> {
+        if self.cells[i].mat == CHARCOAL {
+            let r = self.rand() as usize;
+            let n = self.neighbours();
+            return (0..4).find_map(|k| {
+                let mut j = i as isize;
+                for _ in 0..12 {
+                    j += n[(k + r) & 3];
+                    let b = &self.cells[j as usize];
+                    if matches!(m(b.mat).kind, Kind::Empty | Kind::Gas | Kind::Fire) { return Some(j as usize); }
+                    if !matches!(b.mat, CHARCOAL | ASH) { return None; }
+                }
+                None
+            });
+        }
         if m(self.cells[i].mat).kind == Kind::Gas { return Some(i); }
         let r = self.rand() as usize;
         let n = self.neighbours();
@@ -206,6 +248,10 @@ impl World {
         self.heat();
         if self.air_timer > 0 { self.air_timer -= 1; self.breathe(); }
         self.update();
+        self.live();
+        self.go_off();
+        self.fly();
+        self.settle();
     }
 
     /// Heat moves between touching cells. What one side loses the other gains.
@@ -322,7 +368,7 @@ impl World {
     }
 
     #[inline(always)]
-    fn block(&self, i: usize) -> usize { (i / self.w / BLOCK) * self.aw + (i % self.w) / BLOCK }
+    pub(crate) fn block(&self, i: usize) -> usize { (i / self.w / BLOCK) * self.aw + (i % self.w) / BLOCK }
 
     fn use_air(&mut self, i: usize, amount: f32) -> f32 {
         let b = self.block(i);
@@ -411,14 +457,17 @@ impl World {
             LEAF | FLOWER | FRUIT | STEM | VINE | CACTUS | MUSHROOM => if self.hang(i, c, down, side) { return; },
             WOOD if c.flags & TIP != 0 => self.releaf(i, c),
             SALT | LYE | ASH => if self.dissolve(i, c) { return; },
+            BODY => if self.body(i, c, down) { return; },
+            GUNPOWDER | TNT | NITRO | FUSE => if self.charge(i, c) { return; },
             _ => {}
         }
-        if mt.ignite > 0. && self.burn(i, c, mt) { return; }
+        if mt.burn_rate > 0. && self.burn(i, c, mt) { return; }
         if mt.absorb && self.soak(i, c, down) { return; }
         if self.react(i, c) { return; }
 
         if self.gravity == 4 && !matches!(mt.kind, Kind::Fire | Kind::Gas) { return; }
         match mt.kind {
+            Kind::Powder if c.flags & creatures::PACKED != 0 && self.packed(i, &c) => {}
             Kind::Powder => self.move_powder(i, mt, down, side),
             Kind::Solid if c.flags & LOOSE != 0 && matches!(c.mat, LEAF | FLOWER) => self.flutter(i, down, side),
             Kind::Solid if c.flags & LOOSE != 0 => self.move_powder(i, mt, down, side),
@@ -426,6 +475,28 @@ impl World {
             Kind::Gas | Kind::Fire => self.move_gas(i, mt, down, side),
             _ => {}
         }
+    }
+
+    /// Living bodies are moved in creatures.rs. What is left of a dead one
+    /// falls to dust, and that turns into soil.
+    fn body(&mut self, i: usize, c: Cell, down: isize) -> bool {
+        if c.flags & LOOSE == 0 {
+            let id = creatures::owner(&c);
+            let (x, y) = ((i % self.w) as i32, (i / self.w) as i32);
+            let near = |b: &Creature| b.kind != 0 && (b.x - x).abs() < 24 && (b.y - y).abs() < 24;
+            if self.creatures.get(id).is_some_and(near) { return true; }
+            self.cells[i].flags |= LOOSE;
+            self.cells[i].vel = 0;
+        }
+        self.wake(i);
+        if c.t > 280. && self.chance(0.03) { self.become_mat(i, ASH); self.cells[i].dye = [0; 3]; return true; }
+        if self.chance(0.0006) {
+            let ground = self.cells[(i as isize + down) as usize].mat == DIRT;
+            self.become_mat(i, if ground { DIRT } else { EMPTY });
+            self.cells[i].dye = [0; 3];
+            return true;
+        }
+        false
     }
 
     /// Steam turns back into water under water or on a cold ceiling. In open air
@@ -558,6 +629,7 @@ impl World {
         let from = self.cells[i].mat;
         self.become_mat(i, p.to);
         self.cells[i].t -= p.latent;
+        if p.to == WATER { self.cells[i].t = self.cells[i].t.max(0.5); }
         match p.to {
             MOLTENGLASS if from == SAND => self.find(F_GLASS),
             MOLTENIRON => self.find(F_FORGE),
@@ -590,7 +662,8 @@ impl World {
         }
         if c.flags & FLEETING == 0 && c.t < Self::freezing(c.salt) - 1. && self.chance(0.2) {
             self.become_mat(i, ICE);
-            self.cells[i].t += 6.;
+            // Freezing gives off heat, but never enough to thaw it again.
+            self.cells[i].t = (c.t + 6.).min(Self::freezing(c.salt));
             self.drop_if_loose(i);
             if c.dye.iter().any(|&d| d > 60) { self.find(F_COLOURICE); }
             return true;
@@ -774,6 +847,10 @@ impl World {
 
     fn fire(&mut self, i: usize, c: Cell) -> bool {
         self.wake(i);
+        if c.flags & SHOW != 0 {
+            if c.life <= 1 { self.become_mat(i, EMPTY); } else { self.cells[i].life -= 1; }
+            return true;
+        }
         self.sounds[FLAMES] += 0.05;
         let air = self.use_air(i, 0.004);
         let mut loss = 1;
@@ -788,6 +865,10 @@ impl World {
         // Flames licking fuel warm it much faster than plain contact.
         let j = (i as isize + self.neighbours()[(self.rand() >> 7) as usize & 3]) as usize;
         let ignite = m(self.cells[j].mat).ignite;
+        if matches!(self.cells[j].mat, TNT | GUNPOWDER | FUSE | NITRO) && self.cells[j].wet <= 40 && self.chance(0.3) {
+            self.cells[j].t = self.cells[j].t.max(ignite + 20.);
+            self.wake(j);
+        }
         if ignite > 0. && self.cells[j].t < ignite + 60. {
             self.cells[j].t += if self.cells[j].mat == HYDROGEN { 600. } else { 45. };
         }
@@ -799,7 +880,15 @@ impl World {
         if !lit {
             if c.t < mt.ignite || c.wet > 60 { return false; }
             // Only a surface that touches air can catch. Deeper fuel just gets hot.
-            let Some(face) = self.exposed(i) else { return false };
+            let Some(face) = self.exposed(i) else {
+                // Drowned in lava there is no air to burn in, but it chars.
+                if m(c.mat).kind != Kind::Liquid && c.mat != CHARCOAL && c.t > mt.ignite + 150. && self.chance(0.01) && self.neighbours().iter().any(|d| matches!(self.cells[(i as isize + d) as usize].mat, LAVA | MOLTENIRON | MOLTENGLASS | CHARCOAL)) {
+                    self.become_mat(i, CHARCOAL);
+                    self.find(F_CHARCOAL);
+                    return true;
+                }
+                return false;
+            };
             let b = self.block(face);
             if self.air[b] < 0.2 {
                 // Hot enough to burn, but nothing to burn it with.
@@ -807,6 +896,15 @@ impl World {
                 return false;
             }
             if c.mat == HYDROGEN {
+                if self.tick >= self.next_look {
+                    self.next_look = self.tick + 8;
+                    if let Some((gas, at)) = self.shut_in(i, HYDROGEN).filter(|g| g.0.len() > 60) {
+                        for &j in &gas { self.become_mat(j, FIRE); self.cells[j].t = 1900.; }
+                        self.blast(at, (1.1 * (gas.len() as f32).sqrt()).min(60.));
+                        self.find(F_POP);
+                        return true;
+                    }
+                }
                 self.use_air(face, 0.02);
                 self.sounds[WHOOSH] += 0.2;
                 let wet = self.chance(0.3);
@@ -857,6 +955,7 @@ impl World {
         }
         if self.chance(mt.burn_rate) {
             if c.life == 255 {
+                if c.mat == WOOD { self.burned_through(i); }
                 if mt.charred != 0 && air < 0.45 { self.char(i, mt); return true; }
                 let ash = mt.ash != 0 && self.chance(0.3);
                 self.become_mat(i, if ash { mt.ash } else { FIRE });
@@ -949,6 +1048,14 @@ impl World {
         if vel > 3 { self.sounds[mt.sound] += vel as f32 / 20.; }
     }
 
+    /// Tunnel walls pressed by ants hold until they are soaked or left with
+    /// nothing beside them.
+    fn packed(&mut self, i: usize, c: &Cell) -> bool {
+        let holds = c.wet < 150 && self.neighbours().iter().filter(|d| matches!(m(self.cells[(i as isize + **d) as usize].mat).kind, Kind::Powder | Kind::Solid | Kind::Wall)).count() >= 2;
+        if !holds { self.cells[i].flags &= !creatures::PACKED; }
+        holds
+    }
+
     fn move_powder(&mut self, i: usize, mt: &Mat, down: isize, side: isize) {
         let mut c = self.cells[i];
         let mut i = i;
@@ -1026,18 +1133,24 @@ impl World {
             if liquid {
                 // One step a tick, or the lighter liquid would shoot to the top
                 // at once and nothing stirred together would stay mixed.
-                if self.cells[j].stamp == self.tick as u8 || !self.chance(0.4) { self.wake(i); return; }
-                self.cells[j].stamp = self.tick as u8;
+                // The mark differs from the usual stamp, which only says that a
+                // cell had its turn: still water below has always had it.
+                let risen = self.tick as u8 ^ 128;
+                if self.cells[j].stamp == risen || !self.chance(0.4) { self.wake(i); return; }
+                self.cells[j].stamp = risen;
             }
             if !self.go(i, j) { return; }
             i = j;
             fell = true;
-            if liquid { break; }
+            // Sinking is slow, so it never ends in a knock.
+            if liquid { c.vel = c.vel.min(4); break; }
         }
         if fell && mt.temp > 500. { self.sounds[MAGMA] += 0.1; }
         if !fell {
             if c.flags & DROP != 0 { self.sounds[RAINING] += 0.5; c.flags &= !DROP; }
             else if c.vel > 4 && mt.temp < 500. { self.sounds[SPLASH] += c.vel as f32 / 20.; }
+            // Nitroglycerin can't take a knock.
+            if c.mat == NITRO && c.vel > 10 { self.cells[i].flags |= BURNING; self.wake(i); return; }
             c.vel = 0;
             // Keep drifting the same way until something is in the way: this is
             // what lets a pool find its level instead of stopping in steps.
@@ -1211,9 +1324,15 @@ impl World {
     /// Tools: 1 erase, 2 heat, 3 cool, 4 stir, 5 rain.
     #[allow(clippy::too_many_arguments)]
     pub fn tool(&mut self, tool: u8, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, square: bool, power: f32) {
+        if tool == 1 { self.flying.retain(|f| (f.x - 1. - x1).abs() > r || (f.y - 1. - y1).abs() > r); }
         self.each(x0, y0, x1, y1, r, square, |w, i| {
             match tool {
-                1 => { w.cells[i] = AIR; w.cells[i].t = w.ambient; }
+                1 => {
+                    let b = w.cells[i];
+                    if b.mat == BODY && b.flags & LOOSE == 0 && creatures::owner(&b) < MAX_CREATURES { w.remove(creatures::owner(&b)); }
+                    w.cells[i] = AIR;
+                    w.cells[i].t = w.ambient;
+                }
                 2 => w.cells[i].t = (w.cells[i].t + 14. * power).min(3000.),
                 3 => w.cells[i].t = (w.cells[i].t - 8. * power).max(-200.),
                 5 => {
@@ -1258,6 +1377,7 @@ impl World {
         n.found = self.found;
         n.rng = self.rng;
         n.tick = self.tick;
+        n.creatures = self.creatures.clone();
         let dx = (iw as isize - (self.w as isize - 2)) / 2;
         let dy = ih as isize - (self.h as isize - 2);
         for y in 1..self.h - 1 { for x in 1..self.w - 1 {
@@ -1266,6 +1386,9 @@ impl World {
                 n.cells[ny as usize * n.w + nx as usize] = self.cells[y * self.w + x];
             }
         }}
+        for c in &mut n.creatures { c.travel(dx as i32, dy as i32, n.w as i32, n.h as i32); }
+        n.flying = self.flying.iter().map(|f| Flying { x: f.x + dx as f32, y: f.y + dy as f32, ..*f }).filter(|f| f.x >= 1. && f.y >= 1. && f.x < n.w as f32 - 1. && f.y < n.h as f32 - 1.).collect();
+        n.regroup();
         n
     }
 }

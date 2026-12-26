@@ -40,5 +40,15 @@
 {"id":"cactus","name":"Desert garden","hint":"Not every plant wants dirt.","text":"Cacti grow in sand and need very little water."},
 {"id":"mushroom","name":"In the dark","hint":"Something grows best where the sun doesn't reach.","text":"Mushrooms come up in damp dirt under a roof or a tree. Some of them glow."},
 {"id":"autumn","name":"Autumn","hint":"Make it cold around a tree.","text":"Leaves turn brown and fall in the cold. They grow back when it warms up."},
-{"id":"compost","name":"Compost","hint":"Let fallen leaves lie on damp soil.","text":"Leaves rot on damp dirt and turn into more of it."}
+{"id":"compost","name":"Compost","hint":"Let fallen leaves lie on damp soil.","text":"Leaves rot on damp dirt and turn into more of it."},
+{"id":"boom","name":"Boom","hint":"Some things in the Explosives group only need a spark.","text":"A blast breaks what is weak, throws what is loose, and leaves the rest."},
+{"id":"flash","name":"Flash in the pan","hint":"Light a dark powder out in the open.","text":"Loose gunpowder burns in an instant, but with nothing to hold it in it can't explode."},
+{"id":"confined","name":"Under pressure","hint":"Gunpowder needs to be shut in.","text":"The gas from burning powder has to go somewhere. Bury it or wall it in and it takes the walls along."},
+{"id":"tnt","name":"Demolition","hint":"A red block and a long fuse.","text":"One block of TNT sets off the next, so a line of them goes off like dominoes."},
+{"id":"nitro","name":"Handle with care","hint":"Drop an oily liquid from high up.","text":"Nitroglycerin explodes from a knock alone. Soaking it into powdered rock made it safe to carry, and that was dynamite."},
+{"id":"firework","name":"Celebration","hint":"Something in the Explosives group is only for fun.","text":"No two fireworks are quite the same: there are balls, rings, stars and double rings."},
+{"id":"grazing","name":"Out to pasture","hint":"Put a hungry animal on a lawn.","text":"Cows crop the grass and leave the stubble, so it grows back. They also feed the soil."},
+{"id":"snack","name":"An apple a day","hint":"Somebody might like what falls from a tree.","text":"People pick up ripe apples and feel better for it."},
+{"id":"pollen","name":"Pollination","hint":"Give a flying insect more than one flower.","text":"Butterflies carry pollen from bloom to bloom, and new seeds drop where they have been."},
+{"id":"ants","name":"Ant farm","hint":"Small workers love soft ground.","text":"Ants press the walls of their tunnels firm and carry the soil outside, grain by grain."}
 ]

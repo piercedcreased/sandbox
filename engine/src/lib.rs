@@ -3,12 +3,16 @@
 //! Movement is written against a "down" and a "side" step instead of x and y,
 //! so gravity can point anywhere and a 3D grid can reuse the same rules.
 mod api;
+mod blast;
+mod creatures;
 mod plants;
 mod render;
 #[cfg(test)]
 mod tests;
 mod world;
 
+pub use blast::*;
+pub use creatures::{Creature, MAX_CREATURES};
 pub use world::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -27,6 +31,8 @@ pub struct Mat {
     pub sticky: u8,
     /// Which sound it makes when it lands.
     pub sound: usize,
+    /// How much of a blast it takes to break it.
+    pub tough: f32,
 }
 
 pub struct Reaction {

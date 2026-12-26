@@ -5,9 +5,18 @@
  {"name":"Liquids","items":["water","acid","dye","oil","lava"]},
  {"name":"Solids","items":["stone","wood","brick","concrete","iron","limestone","glass","ice","wall"]},
  {"name":"Plants","items":["grass","seed","acorn","vineseed","cactusseed","spore","leaf","fruit"]},
+ {"name":"Living things","items":["human","cow","ant","butterfly","firefly"]},
+ {"name":"Explosives","items":["gunpowder","tnt","nitro","fuse","bomb","firework"]},
  {"name":"Gases and fire","items":["fire","steam","cloud","raincloud","smoke","co2","hydrogen"]}
 ],
 "special":{
+ "human":{"name":"Human","creature":1,"color":[226,178,138],"about":"Walks, jumps, swims and eats apples. Runs from fire. Needs air. Drag to place several."},
+ "cow":{"name":"Cow","creature":2,"color":[238,234,226],"about":"Wanders and grazes. Leaves the stubble, so grass grows back."},
+ "ant":{"name":"Ants","creature":3,"color":[122,50,32],"about":"Climb walls and dig tunnels in dirt, sand and clay. They carry the soil outside."},
+ "butterfly":{"name":"Butterfly","creature":4,"color":[244,146,40],"about":"Flutters from flower to flower. Pollen it carries turns into new seeds."},
+ "firefly":{"name":"Firefly","creature":5,"color":[225,255,50],"about":"Drifts over grass and glows on and off. Best with the Glow look."},
+ "bomb":{"name":"Bomb","creature":6,"color":[44,46,54],"about":"Already lit. It goes off after two and a half seconds, or sooner in a fire."},
+ "firework":{"name":"Firework","creature":7,"color":[214,52,48],"about":"Lights itself, climbs and bursts into colored sparks. Mostly harmless."},
  "acid":{"name":"Acid","mat":"water","ph":-120,"color":[150,196,60],"about":"Water at full acid strength. Dilute it, or cancel it with lye."},
  "dye":{"name":"Dye","mat":"water","dye":true,"color":[190,60,140],"about":"Coloured water. Colours mix like paint, and stain ice and wet sand."},
  "cloud":{"name":"Cloud","mat":"cloud","flags":64,"color":[226,231,238],"about":"Climbs to the sky and stays there. It never rains."},

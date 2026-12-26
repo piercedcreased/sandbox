@@ -1,5 +1,6 @@
 import { BRUSHES, GROUPS, MATERIALS, engine, loadEngine } from "./engine";
 import { LOOKS, Renderer, VIEWS, type ViewOptions } from "./gl";
+import { ICONS } from "./icons";
 import { History, pack, slots, unpack, type Slot } from "./saves";
 import { Sound } from "./sound";
 import { starterScene } from "./starter";
@@ -54,6 +55,11 @@ function toast(title: string, text = "") {
 
 function swatch(id: string) {
   const b = BRUSHES[id]!, c = el("canvas", { width: 12, height: 12 }), g = c.getContext("2d")!;
+  const icon = ICONS[id];
+  if (icon) {
+    icon.rows.forEach((row, y) => [...row].forEach((ch, x) => { if (ch !== ".") { g.fillStyle = icon.colors[ch]!; g.fillRect(x, y, 1, 1); } }));
+    return c;
+  }
   let seed = id.length * 97 + id.charCodeAt(0);
   for (let y = 0; y < 12; y++) for (let x = 0; x < 12; x++) {
     seed = (seed * 16807) % 2147483647;
@@ -150,8 +156,9 @@ function placeRing() {
   ring.style.transform = `translate(${box.left - stage.left + pointer.x * cellPx() - d / 2}px,${box.top - stage.top + pointer.y * cellPx() - d / 2}px)`;
 }
 
-/** Rain clouds and fair ones are the same material, but not to the player. */
-function kindOf(c: { mat: number; fair: boolean }) {
+/** What to call it: creatures share one material, and so do both kinds of cloud. */
+function kindOf(c: { mat: number; fair: boolean; creature?: string }) {
+  if (c.creature) return c.creature;
   const id = MATERIALS[c.mat]!.id;
   return id === "cloud" && !c.fair ? "raincloud" : id;
 }
@@ -170,8 +177,10 @@ canvas.addEventListener("pointerdown", (e) => {
     if (id && BRUSHES[id]) pick(id);
     return;
   }
+  if (e.button > 2) return;
   try { canvas.setPointerCapture(e.pointerId); } catch { /* the finger has already lifted */ }
   history.push(true);
+  engine.lift();
   stroke = { brush: e.button === 2 ? "erase" : S.brush, x: pointer.x, y: pointer.y, line: e.shiftKey };
   // Paint now, not on the next frame: a trackpad tap can be over by then.
   apply();
@@ -210,7 +219,7 @@ function placed(first: boolean) {
   if (!stroke || !S.sound) return;
   const b = BRUSHES[stroke.brush]!;
   if (b.kind === "solid" && !S.loose) sound.place(b.sound, first);
-  else if (first && ["solid", "gas", "wall"].includes(b.kind)) sound.place("plain", true);
+  else if (first && ["solid", "gas", "wall", "creature"].includes(b.kind)) sound.place("plain", true);
 }
 
 function resizeBrush(by: number) {
@@ -245,10 +254,31 @@ function frame(now: number) {
   }
   const landed = engine.sounds();
   sound.play(S.sound && !rewinding && !paused ? landed : null);
+  blasts(now);
   renderer.frame(S as ViewOptions, now / 1000, redraw);
   redraw = false;
   frames++;
   if (now - paceAt > 500) { report(now); }
+}
+
+/** Each blast sends a ripple through the picture and gives it a small shake. */
+let ripples: { x: number; y: number; size: number; at: number }[] = [];
+let shake = 0;
+function blasts(now: number) {
+  for (const [x, y, size] of engine.booms()) {
+    if (S.calm) continue;
+    ripples.push({ x: x!, y: y!, size: size!, at: now });
+    shake = Math.min(7, Math.hypot(shake, size! / 14));
+  }
+  ripples = ripples.filter((r) => now - r.at < 700).slice(-4);
+  renderer.waves.fill(0);
+  ripples.forEach((r, k) => {
+    const age = (now - r.at) / 700;
+    renderer.waves.set([r.x, r.y, r.size * 2.6 * Math.sqrt(age), (1 - age) ** 2 * Math.min(1, r.size / 45)], k * 4);
+  });
+  if (!shake) return;
+  shake = shake < 0.3 ? 0 : shake * 0.88;
+  canvas.style.transform = shake ? `translate(${(Math.random() - 0.5) * shake * 2}px,${(Math.random() - 0.5) * shake * 2}px)` : "";
 }
 
 function tick() {
@@ -276,14 +306,15 @@ let slow = 0;
 function probe() {
   const c = pointer.inside ? engine.inspect(Math.floor(pointer.x), Math.floor(pointer.y)) : null;
   if (!c) { $("probe").textContent = BRUSHES[S.brush]!.about; return; }
-  const parts = [BRUSHES[kindOf(c)]?.name ?? MATERIALS[c.mat]!.name, `${Math.round(c.t)} °C`];
+  const crowd = c.creature === "ant" ? "Ant" : undefined;
+  const parts = [crowd ?? BRUSHES[kindOf(c)]?.name ?? MATERIALS[c.mat]!.name, `${Math.round(c.t)} °C`];
   // Plants keep other things in these fields.
   const watery = ["water", "ice", "dirt", "sand", "clay"].includes(MATERIALS[c.mat]!.id);
   if (watery && c.salt > 5) parts.push(`${Math.round(c.salt / 2.55)}% salt`);
   if (watery && c.ph < -5) parts.push(`acid ${Math.round(-c.ph / 1.27)}%`);
   if (watery && c.ph > 5) parts.push(`base ${Math.round(c.ph / 1.27)}%`);
-  if (c.wet > 40) parts.push("wet");
-  if (Math.max(...c.dye) > 20) parts.push("dyed");
+  if (!c.creature && c.wet > 40) parts.push("wet");
+  if (!["body", "fire"].includes(MATERIALS[c.mat]!.id) && Math.max(...c.dye) > 20) parts.push("dyed");
   if (c.burning) parts.push("burning");
   $("probe").textContent = parts.join(", ");
 }
