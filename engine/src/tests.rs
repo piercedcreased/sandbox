@@ -335,3 +335,15 @@ fn nothing_freezes_in_mid_air() {
     assert_eq!(floating, 0);
     assert!(w.cells.iter().all(|c| c.flags & LOOSE == 0), "landed stone should be fixed again");
 }
+
+#[test]
+fn seeds_wait_for_water() {
+    let mut w = World::new(60, 40, false);
+    fill(&mut w, 0, 30, 60, 40, DIRT);
+    fill(&mut w, 20, 28, 40, 29, SEED);
+    run(&mut w, 4000);
+    assert_eq!((count(&w, GRASS), count(&w, FLOWER)), (0, 0), "dry seeds must not sprout");
+    fill(&mut w, 20, 20, 40, 22, WATER);
+    run(&mut w, 4000);
+    assert!(count(&w, GRASS) > 10, "{} grass after watering", count(&w, GRASS));
+}

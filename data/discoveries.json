@@ -24,7 +24,7 @@
 {"id":"wetsand","name":"Sandcastle","hint":"Beaches work best near the water.","text":"Wet sand holds steep walls until it dries."},
 {"id":"colour","name":"New colour","hint":"Pour two dyes together.","text":"Dyes blend like paint."},
 {"id":"colourice","name":"Stained ice","hint":"Freeze something pretty.","text":"Dyed water keeps its colour when it freezes."},
-{"id":"grass","name":"Green fingers","hint":"Something small wants damp soil.","text":"Seeds on damp dirt grow into grass, and the grass spreads."},
+{"id":"grass","name":"Green fingers","hint":"Something small wants soil and water.","text":"Seeds on watered dirt grow into grass, and the grass spreads."},
 {"id":"bouquet","name":"Dyed bouquet","hint":"Water the garden with something colourful.","text":"Flowers take the colour of the dye in their soil."},
 {"id":"brick","name":"Potter","hint":"Bake the sticky powder.","text":"Clay fired at 900 °C becomes brick."},
 {"id":"concrete","name":"Set hard","hint":"A grey powder that sets when wet.","text":"Cement and water harden into concrete."},

@@ -55,7 +55,7 @@ export const engine = {
   restored: () => void x.restored!(),
   /** How hard powders landed since the last call, by kind of sound. */
   sounds(): Float32Array {
-    const s = new Float32Array(x.memory.buffer, x.sounds_ptr!() >>> 0, 6).slice();
+    const s = new Float32Array(x.memory.buffer, x.sounds_ptr!() >>> 0, 7).slice();
     x.quiet!();
     return s;
   },

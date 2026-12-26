@@ -43,7 +43,7 @@ fn main() {
             phase(&m["hot"]), phase(&m["cold"]), num(&m["ignite"], 0.), num(&m["burnTemp"], 0.),
             num(&m["burnRate"], 0.), num(&m["flame"], 0.), num(&m["smoky"], 0.),
             mat(&m["ash"]), mat(&m["char"]), num(&m["corrode"], 0.), mat(&m["corrodeTo"]), num(&m["sticky"], 0.) as u8,
-            ["grain", "rock", "soft", "glass", "wood", "metal"].iter().position(|s| *s == m["sound"].as_str().unwrap_or(if m["kind"] == "solid" { "rock" } else { "grain" })).expect("unknown sound")).unwrap();
+            ["grain", "rock", "soft", "glass", "wood", "metal", "earth"].iter().position(|s| *s == m["sound"].as_str().unwrap_or(if m["kind"] == "solid" { "rock" } else { "grain" })).expect("unknown sound")).unwrap();
     }
     writeln!(o, "];\npub static REACTIONS: [Reaction; {}] = [", reactions.len()).unwrap();
     for r in &reactions {

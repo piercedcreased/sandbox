@@ -6,8 +6,8 @@ import { starterScene } from "./starter";
 import discoveries from "../data/discoveries.json";
 import pkg from "../package.json";
 
-interface UpdateStatus { state: "checking" | "current" | "downloading" | "ready" | "offline"; version?: string }
-interface Shell { onUpdate(f: (s: UpdateStatus) => void): void; check(): void; onSave(f: () => Promise<void>): void; restart(): void }
+interface UpdateStatus { state: "checking" | "current" | "downloading" | "ready" | "offline"; version?: string; reason?: string }
+interface Shell { alive?(): void; onUpdate(f: (s: UpdateStatus) => void): void; check(): void; onSave(f: () => Promise<void>): void; restart(): void }
 declare global { interface Window { shell?: Shell } }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -225,7 +225,7 @@ function frame(now: number) {
     }
   }
   const landed = engine.sounds();
-  if (S.sound && !rewinding) sound.play(landed);
+  sound.play(S.sound && !rewinding && !paused ? landed : null);
   renderer.frame(S as ViewOptions, now / 1000, redraw);
   redraw = false;
   frames++;
@@ -439,7 +439,7 @@ let update: UpdateStatus | null = null;
 function drawUpdate() {
   const text = update && {
     checking: "Checking for updates.", current: "You have the latest version.", downloading: `Downloading version ${update.version}.`,
-    ready: `Version ${update.version} is ready and installs when you close the game.`, offline: "Couldn't reach GitHub. It will try again in a minute.",
+    ready: `Version ${update.version} is ready and installs when you close the game.`, offline: `Couldn't check for updates. ${update.reason ?? ""} It will try again in a minute.`,
   }[update.state];
   $("version").textContent = `SANDBOX ${pkg.version}. ${text ?? ""}`;
   const ready = update?.state === "ready", button = $<HTMLButtonElement>("check");
@@ -525,6 +525,7 @@ function buildScenes() {
 
 async function start() {
   await loadEngine();
+  window.shell?.alive?.();
   engine.create(640, 360, S.open);
   let restored = false;
   try {
@@ -542,7 +543,7 @@ async function start() {
   drawBook();
   pick(S.brush);
   new ResizeObserver(fit).observe($("stage"));
-  document.addEventListener("visibilitychange", () => { if (document.hidden) void autosave().catch(() => {}); last = performance.now(); });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) { void autosave().catch(() => {}); sound.play(null); } last = performance.now(); });
   setInterval(() => void autosave().catch(() => {}), 15000);
   // Timers keep going while minimised only if the player asked for that.
   setInterval(() => { if (document.hidden && S.background && !paused) for (let i = 0; i < 60 * (S.speed || 1); i++) tick(); }, 1000);

@@ -1,12 +1,12 @@
 {
   "name": "sandbox",
   "productName": "SANDBOX",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "A falling-sand game where materials really mix",
   "author": "piercedcreased",
   "license": "UNLICENSED",
   "private": true,
-  "shell": 2,
+  "shell": 3,
   "type": "module",
   "main": "app/main.cjs",
   "repository": {

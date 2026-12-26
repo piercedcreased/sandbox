@@ -15,7 +15,8 @@ export function starterScene() {
   put("limestone", 120, 18, half, 18, 22);
   // A small garden between the cliff and the lake.
   put("dirt", -200, 54, -156, 54, 5, true);
-  put("seed", -200, 64, -156, 64, 2, true);
+  put("seed", -200, 62, -156, 62, 1, true);
+  put("water", -196, 72, -160, 72, 3, true);
   // Lava held on the cliff behind a wooden gate.
   put("stone", -half, 92, -half + 6, 150, 7, true);
   for (let i = 0; i < 4; i++) put("lava", -half + 18, 102, -254, 102, 10, true);

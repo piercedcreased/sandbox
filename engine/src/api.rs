@@ -38,8 +38,8 @@ export! {
     fn tool(id: u32, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, square: u32, power: f32) {
         world().tool(id as u8, x0, y0, x1, y1, r, square != 0, power)
     }
-    /// Six loudness totals since the last call to `quiet`.
+    /// Seven loudness totals since the last call to `quiet`.
     fn sounds_ptr() -> *const f32 { world().sounds.as_ptr() }
-    fn quiet() { world().sounds = [0.; 6] }
+    fn quiet() { world().sounds = [0.; 7] }
     fn awake_chunks() -> u32 { world().awake.iter().filter(|a| **a > 0).count() as u32 }
 }

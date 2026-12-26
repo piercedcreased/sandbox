@@ -48,8 +48,9 @@ function open() {
   });
   win.on("closed", () => { win = null; });
 
+  ipcMain.on("alive", () => alive());
   ipcMain.on("status", (e) => { alive(); e.sender.send("update", status); });
-  ipcMain.on("check", () => updater?.check());
+  ipcMain.on("check", () => updater?.check(true));
   ipcMain.on("restart", restart);
   load(updates.newest());
   updater = updates.start(() => game.version, (s) => { status = s; win?.webContents.send("update", s); });
@@ -63,7 +64,7 @@ function load(next) {
   const fail = () => { alive(); if (win) { updates.reject(next.version); load(updates.builtIn); } };
   alive = () => { clearTimeout(timer); win?.webContents.off("render-process-gone", fail); alive = () => {}; };
   if (next !== updates.builtIn) {
-    timer = setTimeout(fail, 20000);
+    timer = setTimeout(fail, 60000);
     win.webContents.once("render-process-gone", fail);
   }
   win.loadFile(next.file).catch(() => {});

@@ -61,7 +61,7 @@ pub struct World {
     pub open_edges: bool,
     pub found: u64,
     /// Landings since the interface last asked, by kind of sound.
-    pub sounds: [f32; 6],
+    pub sounds: [f32; 7],
     pub color: Vec<u8>,
     pub data: Vec<u8>,
     lookup: Vec<u8>,
@@ -91,7 +91,7 @@ impl World {
         let mut world = World {
             w, h, cells: vec![AIR; w * h], awake: vec![LINGER; cw * ch], cw, ch,
             air: vec![1.; aw * ah], air_open: vec![0; aw * ah], aw, ah, air_timer: 0,
-            tick: 0, rng: 0x9E3779B9, ambient: 20., gravity: 0, down: 0, open_edges, found: 0, sounds: [0.; 6],
+            tick: 0, rng: 0x9E3779B9, ambient: 20., gravity: 0, down: 0, open_edges, found: 0, sounds: [0.; 7],
             color: vec![0; iw * ih * 4], data: vec![0; iw * ih * 4], lookup,
         };
         world.set_edges(open_edges);
@@ -144,7 +144,7 @@ impl World {
 
     pub fn fresh(&mut self, mat: u8, t: f32) -> Cell {
         let var = self.rand() as u8;
-        Cell { t, mat, var, stamp: self.tick as u8, life: match mat { FIRE => 20 + var % 24, GRASS => var % 6, _ => 0 }, wet: if mat == DIRT { 60 } else { 0 }, ..AIR }
+        Cell { t, mat, var, stamp: self.tick as u8, life: match mat { FIRE => 20 + var % 24, GRASS => var % 6, _ => 0 }, ..AIR }
     }
 
     /// Turn a cell into another material, keeping its temperature, dye and grain.
