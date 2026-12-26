@@ -16,7 +16,7 @@ const SIZES: [string, number, number][] = [["Small", 320, 180], ["Medium", 640, 
 const defaults = {
   brush: "sand", size: 6, square: false, over: false, dye: "#d0308c", speed: 1,
   look: 0, view: 0, viewMix: 0.85, bloom: 0.6, light: 1, grain: 1, calm: matchMedia("(prefers-reduced-motion: reduce)").matches,
-  gravity: 0, ambient: 20, open: false, background: false, found: [] as string[],
+  gravity: 0, ambient: 20, open: false, background: false, outline: true, found: [] as string[],
 };
 const S = { ...defaults };
 try { Object.assign(S, JSON.parse(localStorage.getItem("settings") ?? "{}")); } catch { /* first run, or storage is off */ }
@@ -98,10 +98,47 @@ function fit() {
 }
 
 const cellPx = () => canvas.clientWidth / engine.width;
+/**
+ * The brush outline is part of the system cursor itself, so it can never trail
+ * behind the pointer. Browsers allow cursors up to 128px; a larger outline is
+ * drawn on the page instead, and only while the pointer rests.
+ */
+const CURSOR_LIMIT = 128;
+let cursorKey = "", rest = 0;
+function drawCursor(d: number) {
+  const dpr = devicePixelRatio || 1, whole = S.outline && d + 4 <= CURSOR_LIMIT;
+  const key = [whole ? Math.round(d) : 0, S.square, dpr].join();
+  if (key === cursorKey) return;
+  cursorKey = key;
+  const size = whole ? Math.max(16, Math.ceil(d) + 4) : 16, mid = size / 2;
+  const c = el("canvas", { width: Math.round(size * dpr), height: Math.round(size * dpr) }), g = c.getContext("2d")!;
+  g.scale(c.width / size, c.height / size);
+  const line = (dark: boolean, path: () => void) => {
+    g.strokeStyle = dark ? "rgb(0 0 0 / .7)" : "#fff";
+    g.lineWidth = dark ? 3 : 1;
+    g.beginPath();
+    path();
+    g.stroke();
+  };
+  const cross = () => { g.moveTo(mid - 3, mid); g.lineTo(mid + 3, mid); g.moveTo(mid, mid - 3); g.lineTo(mid, mid + 3); };
+  const edge = () => { if (S.square) g.rect(mid - d / 2, mid - d / 2, d, d); else g.arc(mid, mid, d / 2, 0, Math.PI * 2); };
+  // On a tiny brush the cross would hide the outline.
+  const shapes = whole ? (d < 14 ? [edge] : [edge, cross]) : [cross];
+  for (const dark of [true, false]) for (const s of shapes) line(dark, s);
+  canvas.style.cursor = `image-set(url(${c.toDataURL()}) ${dpr}x) ${Math.floor(mid)} ${Math.floor(mid)}, crosshair`;
+}
+
 function placeRing() {
-  const d = Math.max(2, S.size * 2 * cellPx()), box = canvas.getBoundingClientRect(), stage = $("stage").getBoundingClientRect();
-  ring.style.cssText = `width:${d}px;height:${d}px;border-radius:${S.square ? 0 : 50}%;opacity:${pointer.inside ? 0.9 : 0};` +
-    `transform:translate(${box.left - stage.left + pointer.x * cellPx() - d / 2}px,${box.top - stage.top + pointer.y * cellPx() - d / 2}px)`;
+  const d = Math.max(4, S.size * 2 * cellPx());
+  drawCursor(d);
+  clearTimeout(rest);
+  ring.style.opacity = "0";
+  if (!pointer.inside || !S.outline || d + 4 <= CURSOR_LIMIT) return;
+  rest = window.setTimeout(() => {
+    const box = canvas.getBoundingClientRect(), stage = $("stage").getBoundingClientRect();
+    ring.style.cssText = `width:${d}px;height:${d}px;border-radius:${S.square ? 0 : 50}%;opacity:1;` +
+      `transform:translate(${box.left - stage.left + pointer.x * cellPx() - d / 2}px,${box.top - stage.top + pointer.y * cellPx() - d / 2}px)`;
+  }, 120);
 }
 
 function track(e: PointerEvent) {
@@ -288,7 +325,7 @@ function buildControls() {
   resizeBrush(0);
   const shape = $("shape"), over = $("over"), dye = $<HTMLInputElement>("dye");
   shape.classList.toggle("sq", S.square);
-  shape.onclick = () => { S.square = !S.square; shape.classList.toggle("sq", S.square); keep(); };
+  shape.onclick = () => { S.square = !S.square; shape.classList.toggle("sq", S.square); placeRing(); keep(); };
   over.setAttribute("aria-pressed", String(S.over));
   over.onclick = () => { S.over = !S.over; over.setAttribute("aria-pressed", String(S.over)); keep(); };
   dye.value = S.dye;
@@ -341,7 +378,7 @@ function buildOptions() {
     s.oninput = () => { S[key] = +s.value; keep(); };
     return s;
   };
-  const check = (label: string, key: "calm" | "background", on = () => {}) => {
+  const check = (label: string, key: "calm" | "background" | "outline", on = () => {}) => {
     const c = el("input", { type: "checkbox", checked: S[key] });
     c.onchange = () => { S[key] = c.checked; keep(); on(); };
     return el("label", { className: "field check" }, label, c);
@@ -367,6 +404,7 @@ function buildOptions() {
     field("Light from fire and lava", slider("light", 2)),
     field("Grain", slider("grain", 2)),
     field("Data overlay strength", slider("viewMix", 1)),
+    check("Show brush outline", "outline", placeRing),
     check("Reduce flashing", "calm"),
     check("Keep running when minimised", "background"),
     el("h3", {}, "Keys"),
