@@ -350,16 +350,18 @@ fn seeds_wait_for_water() {
 fn steam_climbs_into_cloud_before_it_rains() {
     let mut w = World::new(120, 200, false);
     fill(&mut w, 40, 180, 80, 200, STEAM);
-    let mut lowest_rain = 200;
+    let (mut lowest_rain, mut highest) = (200, 200);
     for _ in 0..12000 {
         let before: Vec<bool> = w.cells.iter().map(|c| c.mat == WATER).collect();
         w.step();
+        if let Some(i) = w.cells.iter().position(|c| c.mat == CLOUD) { highest = highest.min(i / w.w - 1); }
         // Water that appears with no water next to it a moment ago is new rain.
         if lowest_rain == 200 {
             if let Some(i) = (0..w.cells.len()).find(|&i| w.cells[i].mat == WATER && !before[i]) { lowest_rain = i / w.w - 1; }
         }
     }
     assert!(found(&w, F_RAIN));
+    assert!(highest == 0, "clouds stopped {highest} rows below the top");
     assert!(lowest_rain < 80, "first rain formed at row {lowest_rain} of 200");
     assert_eq!(count(&w, STEAM) + count(&w, CLOUD) + count(&w, WATER), 800, "no water made or lost");
     assert!(count(&w, WATER) > 400, "{}", count(&w, WATER));

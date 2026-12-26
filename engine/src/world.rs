@@ -439,11 +439,11 @@ impl World {
         }
     }
 
-    /// Every bit of cloud floats at its own height, in the top fifth of the world.
+    /// Whether a bit of cloud has reached the top of the world.
     fn aloft(&self, i: usize, c: &Cell) -> bool {
         let (depth, tall) = self.depth(i);
         // Once it has arrived it may drift anywhere in the sky.
-        depth <= if c.life > 0 { tall / 5 } else { tall * (8 + c.var as usize / 32) / 100 }
+        depth <= if c.life > 0 { tall / 5 } else { 0 }
     }
 
     /// Droplets grow (`life`) while a cloud hangs in the sky or under a roof.
@@ -474,7 +474,7 @@ impl World {
         let (depth, tall) = self.depth(i);
         // Look no further than the edges of the sky.
         let there = depth as isize - high;
-        if there < tall as isize / 25 || there > tall as isize / 5 { return None; }
+        if there < 0 || there > tall as isize / 5 { return None; }
         let across = if side == 1 { i % self.w } else { i / self.w } as isize + far;
         if across < 1 || across > if side == 1 { self.w } else { self.h } as isize - 2 { return None; }
         let seen = self.cells[(i as isize + far * side + high * up) as usize].mat == CLOUD;
@@ -489,7 +489,11 @@ impl World {
         let s = if r & 1 == 0 { side } else { -side };
         let up = -down;
         let tries = if self.gravity == 4 || self.aloft(i, &c) {
-            let Some(d) = self.gather(i, r, up, side) else { return };
+            // Still buoyant, so clouds press up against the top as they gather.
+            let d = if r >> 24 & 1 == 0 && self.gravity != 4 { up } else {
+                let Some(d) = self.gather(i, r, up, side) else { return };
+                d
+            };
             [d; 3]
         } else {
             match (r >> 8) & 7 { 0..=2 => [up, up + s, s], 3..=4 => [up + s, up, s], _ => [up, s, -s] }
