@@ -1,4 +1,12 @@
 [
+{"version":"0.5.0","title":"Real sounds and a rain tool","items":[
+ "Real recorded sounds replace the old ones: soft sand, pebbles, tumbling rocks, wood, leaves and snow.",
+ "Water, rain, lava, fire, boiling and sizzling can be heard now, and burning hydrogen goes whoosh.",
+ "Pouring sounds run as one steady recording, with no repeating clicks.",
+ "Metal, glass and gases make a small bloop when you place them.",
+ "New Rain tool: it waters plants, puts out fires and cools lava, but leaves no puddles.",
+ "A chime plays when you discover something new."
+]},
 {"version":"0.4.0","title":"Trees, flowers, vines and more","items":[
  "Grass and seeds are separate now. Grass spreads by itself on damp dirt, keeps a natural height and grows back when you cut it.",
  "Flower seeds grow into daisies, tulips, sunflowers or lavender, with stems and leaves. Dyed water colours the petals.",

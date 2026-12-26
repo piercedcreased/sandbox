@@ -1,26 +1,52 @@
-// Soft synthesised sounds. The engine counts how hard powders land each frame,
-// by kind of material. Fine powders are one smooth wash of filtered noise that
-// swells and fades with the pour. Hard blocks add a few quiet knocks on top.
-interface Wash { low: number; high: number; gain: number }
-interface Knock { tone: number; ring: number; length: number; gain: number }
-interface Voice { wash?: Wash; knock?: Knock }
+// Recorded sounds. The engine adds up how much is landing, splashing or burning
+// each frame, by kind of sound. Most kinds are one steady recording that never
+// stops and only swells and fades. A few are single hits.
+import boil from "./audio/boil.ogg";
+import chime from "./audio/chime.ogg";
+import fire from "./audio/fire.ogg";
+import gravel from "./audio/gravel.ogg";
+import lava from "./audio/lava.ogg";
+import leaf from "./audio/leaf.ogg";
+import rain from "./audio/rain.ogg";
+import rock from "./audio/rock.ogg";
+import sand from "./audio/sand.ogg";
+import sizzle from "./audio/sizzle.ogg";
+import snow from "./audio/snow.ogg";
+import water from "./audio/water.ogg";
+import whoosh from "./audio/whoosh.ogg";
+import wood from "./audio/wood.ogg";
+
+/** `full` is how much has to happen in one frame for full loudness. */
+interface Voice { name: string; file?: Uint8Array; gain: number; full: number; hit?: boolean }
+/** In the order the engine counts them: see build.rs and world.rs. */
 const VOICES: Voice[] = [
-  { wash: { low: 500, high: 3200, gain: 0.5 } }, // sand
-  { wash: { low: 180, high: 1100, gain: 0.35 }, knock: { tone: 240, ring: 1.6, length: 0.09, gain: 0.3 } }, // rock
-  { wash: { low: 250, high: 1300, gain: 0.3 } }, // snow, ash, seeds
-  { wash: { low: 2200, high: 6500, gain: 0.1 }, knock: { tone: 3400, ring: 14, length: 0.16, gain: 0.16 } }, // glass
-  { wash: { low: 200, high: 900, gain: 0.2 }, knock: { tone: 380, ring: 4, length: 0.08, gain: 0.35 } }, // wood
-  { wash: { low: 700, high: 2400, gain: 0.08 }, knock: { tone: 1250, ring: 20, length: 0.25, gain: 0.2 } }, // metal
-  { wash: { low: 140, high: 1000, gain: 0.6 } }, // dirt, clay
+  { name: "sand", file: sand, gain: 0.45, full: 90 },
+  { name: "gravel", file: gravel, gain: 0.35, full: 90 },
+  { name: "rock", file: rock, gain: 0.55, full: 90 },
+  { name: "leaf", file: leaf, gain: 0.5, full: 40 },
+  { name: "snow", file: snow, gain: 0.5, full: 90 },
+  { name: "wood", file: wood, gain: 0.7, full: 60, hit: true },
+  // Everything without a recording of its own makes a small bloop.
+  { name: "plain", gain: 0.22, full: 60, hit: true },
+  { name: "water", file: water, gain: 0.4, full: 90 },
+  { name: "boil", file: boil, gain: 0.6, full: 8 },
+  { name: "sizzle", file: sizzle, gain: 0.35, full: 8 },
+  { name: "fire", file: fire, gain: 0.7, full: 30 },
+  { name: "lava", file: lava, gain: 0.7, full: 12 },
+  { name: "rain", file: rain, gain: 0.9, full: 8 },
+  { name: "whoosh", file: whoosh, gain: 0.45, full: 10, hit: true },
 ];
+const CHIME = 0.45;
 
 export class Sound {
   private ctx: AudioContext | null = null;
   private out!: GainNode;
-  private beds: (GainNode | null)[] = [];
+  private beds: (GainNode | undefined)[] = [];
+  private hits: Record<string, AudioBuffer> = {};
   private level = VOICES.map(() => 0);
-  private knocks: (AudioBuffer[] | null)[] = [];
-  private nextKnock = VOICES.map(() => 0);
+  private next = VOICES.map(() => 0);
+  /** Added by placing blocks, on top of what the engine reports. */
+  private extra = VOICES.map(() => 0);
 
   /** Browsers only allow sound after a click or key press. */
   wake(volume: number) {
@@ -30,75 +56,81 @@ export class Sound {
       this.ctx = ctx;
       this.out = new GainNode(ctx, { gain: volume * volume });
       this.out.connect(new DynamicsCompressorNode(ctx, { threshold: -18, ratio: 4 })).connect(ctx.destination);
-      const noise = softNoise(ctx);
-      this.beds = VOICES.map(({ wash }, k) => {
-        if (!wash) return null;
-        const src = new AudioBufferSourceNode(ctx, { buffer: noise, loop: true });
-        const bed = new GainNode(ctx, { gain: 0 });
-        src.connect(new BiquadFilterNode(ctx, { type: "highpass", frequency: wash.low, Q: 0.4 }))
-          .connect(new BiquadFilterNode(ctx, { type: "lowpass", frequency: wash.high, Q: 0.4 })).connect(bed).connect(this.out);
-        src.start(0, (k * 0.61) % noise.duration);
-        return bed;
+      this.hits.plain = bloop(ctx);
+      void this.decode(chime).then((b) => { this.hits.chime = b; }, console.warn);
+      VOICES.forEach(({ name, file, hit }, k) => {
+        if (!file) return;
+        void this.decode(file).then((b) => {
+          if (hit) { this.hits[name] = b; return; }
+          const src = new AudioBufferSourceNode(ctx, { buffer: seamless(ctx, b), loop: true });
+          const bed = new GainNode(ctx, { gain: 0 });
+          src.connect(bed).connect(this.out);
+          src.start();
+          this.beds[k] = bed;
+        }).catch(console.warn);
       });
-      this.knocks = VOICES.map(({ knock }) => knock ? Array.from({ length: 5 }, () => knockSound(ctx, knock)) : null);
     } catch { this.ctx = null; }
   }
 
+  /** Decoding takes the buffer away, so hand it a copy. */
+  private decode(file: Uint8Array) { return this.ctx!.decodeAudioData(file.slice().buffer as ArrayBuffer); }
+
   volume(v: number) { if (this.ctx) this.out.gain.setTargetAtTime(v * v, this.ctx.currentTime, 0.03); }
 
-  /** Follow this frame's landings. Pass null for silence. */
-  play(landed: ArrayLike<number> | null) {
+  once(name: string, gain = CHIME) {
+    const buffer = this.hits[name];
+    if (!this.ctx || !buffer) return;
+    const src = new AudioBufferSourceNode(this.ctx, { buffer });
+    src.connect(new GainNode(this.ctx, { gain })).connect(this.out);
+    src.start();
+  }
+
+  /** The player put down a block. `first` is the press, not the drag after it. */
+  place(name: string, first: boolean) {
+    const k = VOICES.findIndex((v) => v.name === name), v = VOICES[k];
+    if (!v) return;
+    if (!v.hit) this.extra[k] = first ? 60 : 12;
+    else if (first) this.once(name, v.gain);
+  }
+
+  /** Follow what happened this frame. Pass null for silence. */
+  play(heard: ArrayLike<number> | null) {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== "running") return;
     const now = ctx.currentTime;
-    VOICES.forEach(({ wash, knock }, k) => {
-      const hits = landed ? landed[k]! : 0;
+    VOICES.forEach((v, k) => {
+      const amount = (heard ? heard[k]! : 0) + this.extra[k]!;
+      this.extra[k] = 0;
       // Average over about a tenth of a second, so single frames never click.
-      const level = (this.level[k] = this.level[k]! * 0.85 + hits * 0.15);
-      const loud = Math.min(1, Math.log1p(level) / 4.5);
-      // Rises quickly, dies away slowly, like a pour settling.
-      if (wash) this.beds[k]!.gain.setTargetAtTime(loud * wash.gain, now, hits > level ? 0.05 : 0.16);
-      if (knock && hits > 0.5 && now > this.nextKnock[k]!) {
-        // At most a dozen knocks a second, however much is falling.
-        this.nextKnock[k] = now + 0.08 + Math.random() * 0.12;
-        const src = new AudioBufferSourceNode(ctx, { buffer: this.knocks[k]![Math.floor(Math.random() * 5)]!, playbackRate: 0.8 + Math.random() * 0.4 });
-        src.connect(new GainNode(ctx, { gain: knock.gain * (0.3 + loud * 0.7) })).connect(this.out);
-        src.start();
+      const level = (this.level[k] = this.level[k]! * 0.85 + amount * 0.15);
+      const loud = Math.min(1, Math.log1p(level) / Math.log1p(v.full));
+      if (!v.hit) {
+        // Rises quickly, dies away slowly, like a pour settling.
+        this.beds[k]?.gain.setTargetAtTime(loud * v.gain, now, amount > level ? 0.05 : 0.16);
+      } else if (amount > 0.5 && now > this.next[k]!) {
+        this.next[k] = now + (v.file ? 0.22 : 0.5);
+        this.once(v.name, v.gain * (0.3 + loud * 0.5));
       }
     });
   }
 }
 
-/** Four seconds of pink noise, gentler on the ear than plain white noise. */
-function softNoise(ctx: BaseAudioContext): AudioBuffer {
-  const rate = ctx.sampleRate, n = rate * 4, fade = Math.floor(rate / 4);
-  const raw = new Float32Array(n + fade);
-  let a = 0, b = 0, c = 0;
-  for (let i = 0; i < raw.length; i++) {
-    const w = Math.random() * 2 - 1;
-    a = 0.99765 * a + w * 0.099046;
-    b = 0.963 * b + w * 0.2965164;
-    c = 0.57 * c + w * 1.0526913;
-    raw[i] = (a + b + c + w * 0.1848) * 0.22;
-  }
-  const buffer = ctx.createBuffer(1, n, rate), d = buffer.getChannelData(0);
-  // Blend the end into the start so the loop has no seam.
-  for (let i = 0; i < n; i++) d[i] = i < fade ? raw[i]! * Math.sqrt(i / fade) + raw[n + i]! * Math.sqrt(1 - i / fade) : raw[i]!;
-  return buffer;
+/** Blend the end of a recording into its start, so it repeats without a gap. */
+function seamless(ctx: BaseAudioContext, from: AudioBuffer): AudioBuffer {
+  const skip = Math.round(from.sampleRate * 0.05), fade = Math.round(from.sampleRate * 0.6), n = from.length - 2 * skip - fade;
+  const out = ctx.createBuffer(1, n, from.sampleRate), a = from.getChannelData(0), b = out.getChannelData(0);
+  for (let i = 0; i < n; i++) b[i] = i < fade ? a[skip + i]! * Math.sqrt(i / fade) + a[skip + n + i]! * Math.sqrt(1 - i / fade) : a[skip + i]!;
+  return out;
 }
 
-/** A muffled tap: a short burst ringing through a band-pass, with soft edges. */
-function knockSound(ctx: BaseAudioContext, k: Knock): AudioBuffer {
-  const n = Math.ceil(k.length * ctx.sampleRate), buffer = ctx.createBuffer(1, n, ctx.sampleRate), d = buffer.getChannelData(0);
-  const w = (2 * Math.PI * k.tone * (0.9 + Math.random() * 0.2)) / ctx.sampleRate, alpha = Math.sin(w) / (2 * k.ring);
-  let x1 = 0, x2 = 0, y1 = 0, y2 = 0, peak = 1e-6;
+/** A soft round note that slides up, like a drop falling into a jar. */
+function bloop(ctx: BaseAudioContext): AudioBuffer {
+  const n = Math.round(ctx.sampleRate * 0.14), out = ctx.createBuffer(1, n, ctx.sampleRate), d = out.getChannelData(0);
+  let phase = 0;
   for (let i = 0; i < n; i++) {
-    const t = i / n, x = (Math.random() * 2 - 1) * Math.exp(-t * 18);
-    const y = (alpha * (x - x2) + 2 * Math.cos(w) * y1 - (1 - alpha) * y2) / (1 + alpha);
-    x2 = x1; x1 = x; y2 = y1; y1 = y;
-    d[i] = y * (1 - t) ** 2 * Math.min(1, i / (ctx.sampleRate * 0.004));
-    peak = Math.max(peak, Math.abs(d[i]!));
+    const t = i / n;
+    phase += (2 * Math.PI * (260 + 300 * t * t)) / ctx.sampleRate;
+    d[i] = Math.sin(phase) * Math.min(1, t * 14) * (1 - t) ** 2;
   }
-  for (let i = 0; i < n; i++) d[i]! /= peak;
-  return buffer;
+  return out;
 }

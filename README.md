@@ -32,3 +32,7 @@ You need Node 22 and Rust with the `wasm32-unknown-unknown` target. Then `npm in
 Installed copies normally fetch only the game itself, which is under 1 MB. If you change anything in `app/`, the Electron version or `electron-builder.json`, also raise `shell` in `package.json`: that makes them run the full installer instead.
 
 To release, raise the version in `package.json`, describe the change in `CHANGELOG.md` and at the top of `data/news.json` (the What's new window), and push to `main`. Before anything is published, the build installs an old copy on Windows and checks both kinds of update and the taskbar pin.
+
+## Sounds
+
+Every recording in `src/audio/` is CC0. Freesound: sand by BrendanSound12 (445169), rocks by iwanPlays (567250), water by cognito perceptu (36086), lava by Breviceps (456806), rain by Q.K. (56311), sizzle from the Freesound collection in the `game-sound-effects` package. OpenGameArt: gravel, wood and boiling by rubberduck, whoosh and chime from the same package. Fire by garsipal for Red Eclipse, leaves by Plinkfx, snow by Kenney.

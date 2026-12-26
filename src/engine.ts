@@ -3,9 +3,9 @@ import materials from "../data/materials.json";
 import brushData from "../data/brushes.json";
 
 type Exports = Record<string, (...args: number[]) => number> & { memory: WebAssembly.Memory };
-export interface Brush { id: string; name: string; color: number[]; vary: number; about: string; mat: number; temp: number; ph: number; dye: boolean; tool: number; kind: string }
+export interface Brush { id: string; name: string; color: number[]; vary: number; about: string; mat: number; temp: number; ph: number; dye: boolean; tool: number; kind: string; sound: string }
 
-interface MaterialRow { id: string; name: string; kind: string; color: number[]; vary?: number; about?: string; temp?: number }
+interface MaterialRow { id: string; name: string; kind: string; sound?: string; color: number[]; vary?: number; about?: string; temp?: number }
 interface SpecialRow { name: string; color: number[]; about: string; mat?: string; ph?: number; dye?: boolean; tool?: number }
 
 export const MATERIALS = materials as MaterialRow[];
@@ -22,6 +22,7 @@ for (const id of GROUPS.flatMap((g) => g.items)) {
     id, mat, name: s?.name ?? m.name, color: s?.color ?? m.color, vary: m.vary ?? 0,
     about: s?.about ?? m.about ?? "", temp: m.temp ?? 20, ph: s?.ph ?? 0,
     dye: s?.dye ?? false, tool: s?.tool ?? 0, kind: s?.tool ? "tool" : m.kind,
+    sound: m.sound ?? (m.kind === "solid" ? "rock" : "sand"),
   };
 }
 
@@ -53,9 +54,9 @@ export const engine = {
   air: () => ({ w: x.air_width!(), h: x.air_height!(), data: new Float32Array(x.memory.buffer, x.air_ptr!() >>> 0, x.air_width!() * x.air_height!()) }),
   /** Call after writing into cells(). */
   restored: () => void x.restored!(),
-  /** How hard powders landed since the last call, by kind of sound. */
+  /** How much is landing, splashing, burning and so on since the last call, by kind of sound. */
   sounds(): Float32Array {
-    const s = new Float32Array(x.memory.buffer, x.sounds_ptr!() >>> 0, 7).slice();
+    const s = new Float32Array(x.memory.buffer, x.sounds_ptr!() >>> 0, 14).slice();
     x.quiet!();
     return s;
   },

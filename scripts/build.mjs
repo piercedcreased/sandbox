@@ -8,7 +8,7 @@ execFileSync("cargo", ["build", "--release", "--target", "wasm32-unknown-unknown
 const bundle = async (entry) => {
   const r = await esbuild.build({
     entryPoints: [entry], bundle: true, minify: true, write: false, format: "esm", target: "chrome130", charset: "utf8",
-    loader: { ".wasm": "binary", ".woff2": "dataurl", ".woff": "empty" },
+    loader: { ".wasm": "binary", ".ogg": "binary", ".woff2": "dataurl", ".woff": "empty" },
   });
   return r.outputFiles[0].text;
 };

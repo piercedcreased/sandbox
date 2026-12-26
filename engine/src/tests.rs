@@ -256,7 +256,7 @@ fn loose_stone_falls_and_fixed_stone_stays() {
     assert_eq!(at(&w, 15, 10).mat, STONE);
     assert_eq!(at(&w, 45, 10).mat, EMPTY);
     assert_eq!(at(&w, 45, 59).mat, STONE);
-    assert!(w.sounds[1] > 0., "landing stone should make a sound");
+    assert!(w.sounds[MATS[STONE as usize].sound] > 0., "landing stone should make a sound");
     // Painting loose stone over the fixed block sets it free.
     w.paint(15., 10., 15., 10., 4., true, false, 1., stone(LOOSE));
     run(&mut w, 200);
@@ -610,4 +610,47 @@ fn every_pair_behaves() {
         }
     }}}
     println!("{report}");
+}
+
+#[test]
+fn rain_tool_waters_and_cools_but_leaves_no_water() {
+    let shower = |w: &mut World, x: f32| for _ in 0..600 { w.tool(5, x, 10., x, 10., 8., false, 1.); w.step(); };
+    // On bare stone every drop is gone soon after it lands.
+    let mut w = World::new(80, 60, false);
+    fill(&mut w, 0, 50, 80, 60, STONE);
+    shower(&mut w, 40.);
+    assert!(w.sounds[RAINING] > 0., "drops should be heard landing");
+    run(&mut w, 400);
+    assert_eq!((count(&w, WATER), count(&w, STEAM), count(&w, CLOUD)), (0, 0, 0));
+    // Soil keeps the moisture.
+    let mut w = World::new(80, 60, false);
+    fill(&mut w, 0, 50, 80, 60, DIRT);
+    shower(&mut w, 40.);
+    run(&mut w, 400);
+    assert_eq!(count(&w, WATER), 0);
+    assert!(w.cells.iter().filter(|c| c.mat == DIRT && c.wet > 40).count() > 50, "rain should wet the soil");
+    // Lava crusts over, and the pool below a shower doesn't rise.
+    let mut w = World::new(80, 60, false);
+    fill(&mut w, 0, 50, 40, 60, LAVA);
+    fill(&mut w, 40, 40, 42, 60, WALL);
+    fill(&mut w, 42, 50, 80, 60, WATER);
+    shower(&mut w, 20.);
+    shower(&mut w, 60.);
+    run(&mut w, 400);
+    assert!(count(&w, OBSIDIAN) > 0, "rain should quench lava");
+    assert!(count(&w, WATER) <= 380, "a pool should not fill up");
+}
+
+#[test]
+fn rain_tool_puts_out_a_fire() {
+    let left = |rain: bool| {
+        let mut w = World::new(80, 60, false);
+        fill(&mut w, 30, 50, 50, 60, WOOD);
+        for _ in 0..200 { w.paint(40., 46., 40., 46., 5., false, false, 0.3, Cell { mat: FIRE, t: 950., ..AIR }); w.step(); }
+        for _ in 0..1500 { if rain { w.tool(5, 40., 10., 40., 10., 14., false, 1.); } w.step(); }
+        w.cells.iter().filter(|c| c.flags & BURNING != 0 && c.mat == WOOD).count()
+    };
+    let (dry, wet) = (left(false), left(true));
+    println!("burning: dry {dry}, wet {wet}");
+    assert!(dry > 10 && wet == 0, "dry {dry}, wet {wet}");
 }

@@ -167,8 +167,9 @@ canvas.addEventListener("pointerdown", (e) => {
   stroke = { brush: e.button === 2 ? "erase" : S.brush, x: pointer.x, y: pointer.y, line: e.shiftKey };
   // Paint now, not on the next frame: a trackpad tap can be over by then.
   apply();
+  placed(true);
 });
-canvas.addEventListener("pointermove", (e) => { track(e); placeRing(); apply(); });
+canvas.addEventListener("pointermove", (e) => { track(e); placeRing(); apply(); placed(false); });
 canvas.addEventListener("pointerup", (e) => {
   track(e);
   if (stroke) { stroke.line = false; apply(); }
@@ -194,6 +195,14 @@ function apply() {
   stroke.x = pointer.x;
   stroke.y = pointer.y;
   dirty = redraw = true;
+}
+
+/** Blocks and gases make a sound as you place them. The rest is heard when it lands or flows. */
+function placed(first: boolean) {
+  if (!stroke || !S.sound) return;
+  const b = BRUSHES[stroke.brush]!;
+  if (b.kind === "solid" && !S.loose) sound.place(b.sound, first);
+  else if (first && ["solid", "gas", "wall"].includes(b.kind)) sound.place("plain", true);
 }
 
 function resizeBrush(by: number) {
@@ -280,6 +289,7 @@ function checkFound() {
     if (!(now >> BigInt(i) & 1n) || S.found.includes(d.id)) return;
     S.found.push(d.id);
     toast(d.name, d.text);
+    if (S.sound) sound.once("chime");
   });
   keep();
   drawBook();

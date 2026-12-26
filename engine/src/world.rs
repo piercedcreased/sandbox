@@ -11,6 +11,22 @@ const DRIFT: u8 = 2;
 pub const LOOSE: u8 = 4;
 /// Goes with LOOSE: turns back into a fixed block once it has landed.
 const SETTLE: u8 = 8;
+/// Water still falling as a raindrop.
+pub const DROP: u8 = 64;
+/// Water from the rain tool: it wets and cools things, then it is gone.
+pub const FLEETING: u8 = 128;
+
+/// Kinds of sound that are not a material landing. The first seven, for
+/// landings, are listed in build.rs.
+pub const SPLASH: usize = 7;
+pub const BOILING: usize = 8;
+pub const SIZZLE: usize = 9;
+pub const FLAMES: usize = 10;
+pub const MAGMA: usize = 11;
+pub const RAINING: usize = 12;
+pub const WHOOSH: usize = 13;
+pub const SOUNDS: usize = 14;
+
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Cell {
@@ -57,8 +73,8 @@ pub struct World {
     down: isize,
     pub open_edges: bool,
     pub found: u64,
-    /// Landings since the interface last asked, by kind of sound.
-    pub sounds: [f32; 7],
+    /// Landings, splashes, flames and so on since the interface last asked.
+    pub sounds: [f32; SOUNDS],
     pub color: Vec<u8>,
     pub data: Vec<u8>,
     lookup: Vec<u8>,
@@ -88,7 +104,7 @@ impl World {
         let mut world = World {
             w, h, cells: vec![AIR; w * h], awake: vec![LINGER; cw * ch], cw, ch,
             air: vec![1.; aw * ah], air_open: vec![0; aw * ah], aw, ah, air_timer: 0,
-            tick: 0, rng: 0x9E3779B9, ambient: 20., gravity: 0, down: 0, open_edges, found: 0, sounds: [0.; 7],
+            tick: 0, rng: 0x9E3779B9, ambient: 20., gravity: 0, down: 0, open_edges, found: 0, sounds: [0.; SOUNDS],
             color: vec![0; iw * ih * 4], data: vec![0; iw * ih * 4], lookup,
         };
         world.set_edges(open_edges);
@@ -464,6 +480,7 @@ impl World {
         if !self.chance(if thick { 0.002 } else { 0.0003 }) { return false; }
         let snow = c.t < 0.;
         self.become_mat(i, if snow { SNOW } else { WATER });
+        if !snow { self.cells[i].flags |= DROP; }
         self.find(if snow { F_SNOWFALL } else { F_RAIN });
         true
     }
@@ -552,11 +569,20 @@ impl World {
     fn freezing(salt: u8) -> f32 { -(salt as f32) * 0.085 }
 
     fn water(&mut self, i: usize, c: Cell) -> bool {
-        if c.t > 100. && self.chance((c.t - 100.) * 0.02) {
+        if c.flags & FLEETING != 0 {
+            // It stays just long enough to soak into dry soil.
+            let falling = self.down != 0 && self.passes(&c, (i as isize + self.down) as usize);
+            self.wake(i);
+            if c.t > 100. || !falling && self.chance(0.06) {
+                if c.t > 100. { self.sounds[SIZZLE] += 0.5; }
+                self.become_mat(i, EMPTY);
+                return true;
+            }
+        } else if c.t > 100. && self.chance((c.t - 100.) * 0.02) {
             self.boil(i, c);
             return true;
         }
-        if c.t < Self::freezing(c.salt) - 1. && self.chance(0.2) {
+        if c.flags & FLEETING == 0 && c.t < Self::freezing(c.salt) - 1. && self.chance(0.2) {
             self.become_mat(i, ICE);
             self.cells[i].t += 6.;
             self.drop_if_loose(i);
@@ -635,6 +661,8 @@ impl World {
             if let Some(j) = self.beside(i, EMPTY) { self.cells[j] = self.fresh(STEAM, 125.); self.wake(j); }
             if left == SALT { self.find(F_CRYSTALS); }
         }
+        let hot = self.neighbours().iter().any(|d| { let b = &self.cells[(i as isize + d) as usize]; b.mat != WATER && b.t > 300. });
+        self.sounds[if hot { SIZZLE } else { BOILING }] += 0.5;
         self.become_mat(i, left);
         self.cells[i].t = 118.;
         self.cells[i].dye = if left == STEAM { [0; 3] } else { dye };
@@ -740,6 +768,7 @@ impl World {
 
     fn fire(&mut self, i: usize, c: Cell) -> bool {
         self.wake(i);
+        self.sounds[FLAMES] += 0.05;
         let air = self.use_air(i, 0.004);
         let mut loss = 1;
         if air < 0.25 { loss = 4; if air < 0.12 { self.find(F_STARVE); } }
@@ -773,6 +802,7 @@ impl World {
             }
             if c.mat == HYDROGEN {
                 self.use_air(face, 0.02);
+                self.sounds[WHOOSH] += 0.2;
                 let wet = self.chance(0.3);
                 self.become_mat(i, if wet { STEAM } else { FIRE });
                 self.cells[i].t = if wet { 400. } else { mt.burn_temp };
@@ -855,7 +885,11 @@ impl World {
         let p = r.chance * (1. + r.salt_boost * cb.salt as f32 / 255.);
         if !self.chance(p) { return false; }
         if r.to_a != ca.mat { self.become_mat(ia, r.to_a); }
-        if r.to_b != cb.mat { self.become_mat(ib, r.to_b); }
+        if r.to_b != cb.mat {
+            if cb.mat == WATER && r.to_b == STEAM { self.sounds[SIZZLE] += 0.5; }
+            // Steam would turn back into water that stays.
+            self.become_mat(ib, if cb.mat == WATER && cb.flags & FLEETING != 0 { EMPTY } else { r.to_b });
+        }
         if m(ca.mat).kind == Kind::Liquid { self.drop_if_loose(ia); }
         // Iron won from ore is a spongy lump, not part of a wall.
         if ca.mat == RUST && r.to_a == IRON { self.cells[ia].flags |= LOOSE; }
@@ -994,7 +1028,10 @@ impl World {
             fell = true;
             if liquid { break; }
         }
+        if fell && mt.temp > 500. { self.sounds[MAGMA] += 0.1; }
         if !fell {
+            if c.flags & DROP != 0 { self.sounds[RAINING] += 0.5; c.flags &= !DROP; }
+            else if c.vel > 4 && mt.temp < 500. { self.sounds[SPLASH] += c.vel as f32 / 20.; }
             c.vel = 0;
             // Keep drifting the same way until something is in the way: this is
             // what lets a pool find its level instead of stopping in steps.
@@ -1132,6 +1169,7 @@ impl World {
             let b = w.cells[i];
             if brush.mat == WATER && b.mat == WATER {
                 let c = &mut w.cells[i];
+                c.flags &= !FLEETING;
                 if brush.dye != [0; 3] { c.dye = brush.dye; }
                 else if brush.ph != 0 { c.ph = brush.ph; }
                 else if c.ph != 0 || c.salt > 0 || c.dye != [0; 3] {
@@ -1158,7 +1196,7 @@ impl World {
         });
     }
 
-    /// Tools: 1 erase, 2 heat, 3 cool, 4 stir.
+    /// Tools: 1 erase, 2 heat, 3 cool, 4 stir, 5 rain.
     #[allow(clippy::too_many_arguments)]
     pub fn tool(&mut self, tool: u8, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, square: bool, power: f32) {
         self.each(x0, y0, x1, y1, r, square, |w, i| {
@@ -1166,6 +1204,11 @@ impl World {
                 1 => { w.cells[i] = AIR; w.cells[i].t = w.ambient; }
                 2 => w.cells[i].t = (w.cells[i].t + 14. * power).min(3000.),
                 3 => w.cells[i].t = (w.cells[i].t - 8. * power).max(-200.),
+                5 => {
+                    if w.cells[i].mat != EMPTY || !w.chance(0.025 * power) { return; }
+                    let drop = w.fresh(WATER, w.ambient.clamp(4., 60.));
+                    w.cells[i] = Cell { flags: DROP | FLEETING, ..drop };
+                }
                 _ => return w.swirl(i, x1, y1, x1 - x0, y1 - y0),
             }
             w.wake(i);
