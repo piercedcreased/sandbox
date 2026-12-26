@@ -1,7 +1,6 @@
-**First playable version**
+**Smoother on laptops and trackpads**
 
-- 28 materials that mix by strength: salt, acid, lye and dye blend through water instead of sitting beside it.
-- Heat, melting, freezing, boiling, burning that needs air, rust, smelting and a full limestone cycle.
-- A notebook with 25 discoveries, 10-second rewind, undo, saved scenes and a scene that is still there when you come back.
-- Canvas sizes from 320 × 180 to 2560 × 1440, speeds from 0.1× to as fast as your computer goes, six looks and three data views.
-- Updates itself. Download it once.
+- The pointer is now your real one, so it no longer trails behind your finger.
+- Quick taps always paint. Before, a tap could be missed completely.
+- Two-finger scrolling changes the brush size gently instead of jumping to the end.
+- Drawing the picture takes much less graphics power, and detail drops by itself on computers that can't keep up.

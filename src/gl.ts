@@ -37,9 +37,19 @@ void main(){
   o = vec4(mix(texelFetch(prev,q,0).rgb, next, calm),1);
 }`;
 
+// Bloom is blurred once at quarter size, so the full-size pass stays cheap.
+const BLUR = `#version 300 es
+precision highp float;
+uniform sampler2D light; in vec2 uv; out vec4 o;
+void main(){
+  vec2 n = vec2(textureSize(light,0)); vec3 B = vec3(0);
+  for(int i=0;i<8;i++){ float t=float(i)*.785; B += texture(light,uv+vec2(cos(t),sin(t))*2.2/n).rgb; }
+  o = vec4(B/8.,1);
+}`;
+
 const FINAL = `#version 300 es
 precision highp float;
-uniform sampler2D color, data, light, air;
+uniform sampler2D color, data, light, blur, air;
 uniform vec2 size; uniform float time, bloom, lamp, grain, viewMix; uniform int look, view;
 in vec2 uv; out vec4 o;
 ivec2 lim; 
@@ -119,9 +129,7 @@ void main(){
     vec3 lit = rgb*(day + L*lamp*4.5*(look==1?1.6:.7));
     if(k==0) lit += L*lamp*(look==1?.62:.34);
     rgb = mix(lit, a.rgb*1.08, k==0?0.:glow);
-    vec3 B = vec3(0);
-    for(int i=0;i<8;i++){ float t=float(i)*.785; B += texture(light,(g/4.+vec2(cos(t),sin(t))*2.2)/vec2(textureSize(light,0))).rgb; }
-    B /= 8.; B = B/(1.+2.5*max(B.r,max(B.g,B.b)));
+    vec3 B = texture(blur, (g/4.)/vec2(textureSize(blur,0))).rgb; B = B/(1.+2.5*max(B.r,max(B.g,B.b)));
     rgb += B*bloom*(look==1?.9:.45);
     rgb = rgb/(1.+max(rgb-.82,0.)*.55);
   }
@@ -155,6 +163,8 @@ export class Renderer {
   private gl: WebGL2RenderingContext;
   private light: WebGLProgram;
   private final: WebGLProgram;
+  private blur: WebGLProgram;
+  private spots = new Map<WebGLProgram, Record<string, WebGLUniformLocation | null>>();
   private tex: Record<"color" | "data" | "air", WebGLTexture>;
   private lamps: { tex: WebGLTexture; fb: WebGLFramebuffer }[] = [];
   private lampSize = [1, 1];
@@ -162,13 +172,14 @@ export class Renderer {
   private h = 0;
 
   constructor(private canvas: HTMLCanvasElement) {
-    const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, preserveDrawingBuffer: true });
+    const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, powerPreference: "high-performance" });
     if (!gl) throw new Error("This computer's graphics driver doesn't support WebGL 2.");
     this.gl = gl;
     gl.getExtension("EXT_color_buffer_float");
     gl.getExtension("OES_texture_float_linear");
     this.light = this.program(LIGHT);
     this.final = this.program(FINAL);
+    this.blur = this.program(BLUR);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0);
@@ -210,7 +221,7 @@ export class Renderer {
     }
     for (const l of this.lamps) { gl.deleteTexture(l.tex); gl.deleteFramebuffer(l.fb); }
     this.lampSize = [Math.ceil(w / 4), Math.ceil(h / 4)];
-    this.lamps = [0, 1].map(() => {
+    this.lamps = [0, 1, 2].map(() => {
       const tex = this.texture(gl.LINEAR), fb = gl.createFramebuffer()!;
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, this.lampSize[0]!, this.lampSize[1]!, 0, gl.RGBA, gl.HALF_FLOAT, null);
       gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
@@ -221,17 +232,23 @@ export class Renderer {
     return true;
   }
 
+  private at(p: WebGLProgram, name: string) {
+    let known = this.spots.get(p);
+    if (!known) this.spots.set(p, (known = {}));
+    return (known[name] ??= this.gl.getUniformLocation(p, name));
+  }
+
   private bind(p: WebGLProgram, list: [string, WebGLTexture][], nums: Record<string, number>) {
     const gl = this.gl;
     gl.useProgram(p);
     list.forEach(([name, t], i) => {
       gl.activeTexture(gl.TEXTURE0 + i);
       gl.bindTexture(gl.TEXTURE_2D, t);
-      gl.uniform1i(gl.getUniformLocation(p, name), i);
+      gl.uniform1i(this.at(p, name), i);
     });
     gl.activeTexture(gl.TEXTURE0);
-    gl.uniform2f(gl.getUniformLocation(p, "size"), this.w, this.h);
-    for (const k in nums) gl.uniform1f(gl.getUniformLocation(p, k), nums[k]!);
+    gl.uniform2f(this.at(p, "size"), this.w, this.h);
+    for (const k in nums) gl.uniform1f(this.at(p, k), nums[k]!);
   }
 
   frame(o: ViewOptions, time: number, all: boolean) {
@@ -255,19 +272,23 @@ export class Renderer {
     if (o.look <= 2) {
       gl.viewport(0, 0, this.lampSize[0]!, this.lampSize[1]!);
       for (let i = 0; i < 8; i++) {
-        const [src, dst] = this.lamps as [typeof this.lamps[0], typeof this.lamps[0]];
+        const src = this.lamps[0]!, dst = this.lamps[1]!;
         gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fb);
         this.bind(this.light, [["color", this.tex.color], ["data", this.tex.data], ["prev", src.tex]], { reach: o.look === 1 ? 0.994 : 0.985, calm: o.calm ? 0.06 : 0.9 });
         gl.drawArrays(gl.TRIANGLES, 0, 3);
-        this.lamps.reverse();
+        this.lamps[0] = dst;
+        this.lamps[1] = src;
       }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.lamps[2]!.fb);
+      this.bind(this.blur, [["light", this.lamps[0]!.tex]], {});
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-    this.bind(this.final, [["color", this.tex.color], ["data", this.tex.data], ["light", this.lamps[0]!.tex], ["air", this.tex.air]],
+    this.bind(this.final, [["color", this.tex.color], ["data", this.tex.data], ["light", this.lamps[0]!.tex], ["blur", this.lamps[2]!.tex], ["air", this.tex.air]],
       { time, bloom: o.bloom, lamp: o.light, grain: o.grain, viewMix: o.viewMix });
-    gl.uniform1i(gl.getUniformLocation(this.final, "look"), o.look);
-    gl.uniform1i(gl.getUniformLocation(this.final, "view"), o.view);
+    gl.uniform1i(this.at(this.final, "look"), o.look);
+    gl.uniform1i(this.at(this.final, "view"), o.view);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 }

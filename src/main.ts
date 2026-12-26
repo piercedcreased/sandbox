@@ -81,15 +81,18 @@ function buildPalette() {
 
 // ------------------------------------------------------------------ canvas
 
+/** Draws fewer screen pixels when the graphics chip can't keep up. */
+let coarse = 1;
 function fit() {
   const stage = $("stage"), dpr = devicePixelRatio || 1, w = engine.width, h = engine.height;
   const room = Math.min((stage.clientWidth * dpr) / w, (stage.clientHeight * dpr) / h);
   // Whole-number zoom keeps squares even; below 1x or when it wastes a lot of room, just fill.
   const zoom = room >= 1 && Math.floor(room) / room > 0.82 ? Math.floor(room) : room;
-  canvas.width = Math.round(w * zoom);
-  canvas.height = Math.round(h * zoom);
-  canvas.style.width = `${canvas.width / dpr}px`;
-  canvas.style.height = `${canvas.height / dpr}px`;
+  const outW = Math.round(w * zoom), outH = Math.round(h * zoom);
+  canvas.width = Math.round(outW / coarse);
+  canvas.height = Math.round(outH / coarse);
+  canvas.style.width = `${outW / dpr}px`;
+  canvas.style.height = `${outH / dpr}px`;
   redraw = true;
   placeRing();
 }
@@ -115,20 +118,31 @@ canvas.addEventListener("pointerdown", (e) => {
     if (id && BRUSHES[id]) pick(id);
     return;
   }
-  canvas.setPointerCapture(e.pointerId);
+  try { canvas.setPointerCapture(e.pointerId); } catch { /* the finger has already lifted */ }
   history.push(true);
   stroke = { brush: e.button === 2 ? "erase" : S.brush, x: pointer.x, y: pointer.y, line: e.shiftKey };
-  if (paused) apply();
+  // Paint now, not on the next frame: a trackpad tap can be over by then.
+  apply();
 });
-canvas.addEventListener("pointermove", (e) => { track(e); placeRing(); if (paused) apply(); });
-canvas.addEventListener("pointerup", () => {
-  if (stroke?.line) { stroke.line = false; apply(); }
+canvas.addEventListener("pointermove", (e) => { track(e); placeRing(); apply(); });
+canvas.addEventListener("pointerup", (e) => {
+  track(e);
+  if (stroke) { stroke.line = false; apply(); }
   stroke = null;
 });
 canvas.addEventListener("pointercancel", () => { stroke = null; });
 canvas.addEventListener("pointerleave", () => { pointer.inside = false; placeRing(); });
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
-$("stage").addEventListener("wheel", (e) => { e.preventDefault(); resizeBrush(e.deltaY < 0 ? 1 : -1); }, { passive: false });
+let scrolled = 0;
+$("stage").addEventListener("wheel", (e) => { 
+  e.preventDefault();
+  // A mouse wheel sends one big step, a trackpad many tiny ones: add them up.
+  scrolled += e.deltaMode ? e.deltaY * 40 : e.deltaY;
+  const steps = Math.trunc(scrolled / 40);
+  if (!steps) return;
+  scrolled -= steps * 40;
+  resizeBrush(-Math.sign(steps));
+}, { passive: false });
 
 function apply() {
   if (!stroke || stroke.line) return;
@@ -160,7 +174,7 @@ function frame(now: number) {
     if (!paused) {
       apply();
       owed = S.speed ? Math.min(owed + (dt / TICK) * S.speed, Math.max(2, S.speed * 2)) : 1e9;
-      const stop = performance.now() + (S.speed ? 13 : 14);
+      const stop = performance.now() + 9;
       while (owed >= 1 && performance.now() < stop) {
         tick();
         owed--;
@@ -190,7 +204,11 @@ function report(now: number) {
   paceAt = now;
   probe();
   checkFound();
+  // Two slow seconds in a row: draw with less detail from now on.
+  slow = !document.hidden && fps < 40 ? slow + 1 : 0;
+  if (slow >= 4 && coarse === 1 && canvas.width > engine.width * 1.5) { coarse = Math.min(2, canvas.width / engine.width); fit(); }
 }
+let slow = 0;
 
 function probe() {
   const c = pointer.inside ? engine.inspect(Math.floor(pointer.x), Math.floor(pointer.y)) : null;
@@ -363,6 +381,8 @@ let versionText = `SANDBOX ${pkg.version}`;
 
 const world = () => ({ gravity: S.gravity, ambient: S.ambient, open: S.open });
 function thumb() {
+  // The picture is only readable straight after drawing it.
+  renderer.frame(S as ViewOptions, performance.now() / 1000, true);
   const c = el("canvas", { width: 208, height: Math.round((208 * engine.height) / engine.width) });
   c.getContext("2d")!.drawImage(canvas, 0, 0, c.width, c.height);
   return c.toDataURL("image/jpeg", 0.8);
