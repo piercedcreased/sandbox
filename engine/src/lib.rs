@@ -21,6 +21,10 @@ pub struct Mat {
     pub clear: bool, pub absorb: bool, pub hot: Option<Phase>, pub cold: Option<Phase>,
     pub ignite: f32, pub burn_temp: f32, pub burn_rate: f32, pub flame: f32, pub smoky: f32,
     pub ash: u8, pub charred: u8, pub corrode: f32, pub corrode_to: u8,
+    /// How wet it must be to stick together. 0 never sticks.
+    pub sticky: u8,
+    /// Which sound it makes when it lands.
+    pub sound: usize,
 }
 
 pub struct Reaction {

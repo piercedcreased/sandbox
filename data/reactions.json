@@ -8,5 +8,6 @@
 {"a":"molteniron","b":"water","to":["iron","steam"],"chance":0.3,"heatA":-300,"setB":130},
 {"a":"iron","b":"water","to":["rust","water"],"chance":0.00025,"max":200,"saltBoost":12,"find":"rust"},
 {"a":"fire","b":"co2","to":["smoke","co2"],"chance":0.5,"heatA":-600,"find":"smother"},
-{"a":"fire","b":"water","to":["steam","water"],"chance":0.5,"heatA":-700,"heatB":25}
+{"a":"fire","b":"water","to":["steam","water"],"chance":0.5,"heatA":-700,"heatB":25},
+{"a":"cement","b":"water","to":["concrete","empty"],"chance":0.03,"heatA":8,"find":"concrete"}
 ]

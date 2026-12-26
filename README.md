@@ -19,6 +19,7 @@ Windows may say it doesn't recognise the app, because it isn't signed with a pai
 | Hold `R` | Rewind |
 | Ctrl+Z | Undo |
 | `L`, `E`, F11 | Next look, eraser, full screen |
+| `F`, `M` | Loose blocks, sound on or off |
 
 ## Working on it
 

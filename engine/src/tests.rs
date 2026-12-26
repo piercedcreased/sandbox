@@ -245,3 +245,93 @@ fn nothing_gets_colder_than_its_surroundings_by_itself() {
     run(&mut w, 1000);
     assert!(w.cells.iter().all(|c| c.t > 0.), "{:?}", w.cells.iter().map(|c| c.t).fold(99., f32::min));
 }
+
+#[test]
+fn loose_stone_falls_and_fixed_stone_stays() {
+    let mut w = World::new(60, 60, false);
+    let stone = |flags| Cell { mat: STONE, t: 20., flags, ..AIR };
+    w.paint(15., 10., 15., 10., 4., true, false, 1., stone(0));
+    w.paint(45., 10., 45., 10., 4., true, false, 1., stone(LOOSE));
+    let n = count(&w, STONE);
+    run(&mut w, 200);
+    assert_eq!(count(&w, STONE), n);
+    assert_eq!(at(&w, 15, 10).mat, STONE);
+    assert_eq!(at(&w, 45, 10).mat, EMPTY);
+    assert_eq!(at(&w, 45, 59).mat, STONE);
+    assert!(w.sounds[1] > 0., "landing stone should make a sound");
+    // Painting loose stone over the fixed block sets it free.
+    w.paint(15., 10., 15., 10., 4., true, false, 1., stone(LOOSE));
+    run(&mut w, 200);
+    assert_eq!((at(&w, 15, 10).mat, count(&w, STONE)), (EMPTY, n));
+}
+
+#[test]
+fn seeds_need_damp_dirt_and_flowers_take_dye() {
+    let garden = |ground: u8, wet: u8, dye: [u8; 3]| {
+        let mut w = World::new(80, 60, false);
+        fill(&mut w, 0, 45, 80, 60, ground);
+        for c in &mut w.cells { if c.mat == ground { c.wet = wet; c.dye = dye; } }
+        for x in (4..80).step_by(8) { fill(&mut w, x, 40, x + 1, 41, SEED); }
+        run(&mut w, 8000);
+        w
+    };
+    let w = garden(DIRT, 60, [0; 3]);
+    assert!(count(&w, GRASS) > 80 && count(&w, FLOWER) > 2, "{} grass {} flowers", count(&w, GRASS), count(&w, FLOWER));
+    assert!(!found(&w, F_BOUQUET));
+    assert_eq!(count(&garden(DIRT, 0, [0; 3]), GRASS), 0);
+    assert_eq!(count(&garden(STONE, 0, [0; 3]), GRASS), 0);
+    assert!(found(&garden(DIRT, 60, [0, 90, 0]), F_BOUQUET));
+}
+
+#[test]
+fn grass_dies_without_soil_and_drinks_rain() {
+    let mut w = World::new(40, 40, false);
+    fill(&mut w, 0, 30, 40, 40, DIRT);
+    fill(&mut w, 0, 28, 40, 30, GRASS);
+    fill(&mut w, 0, 20, 40, 22, WATER);
+    run(&mut w, 1500);
+    assert!(count(&w, WATER) < 10, "{} water left on the lawn", count(&w, WATER));
+    for c in &mut w.cells { if c.mat == DIRT { *c = AIR; } }
+    w.wake_all();
+    run(&mut w, 600);
+    let base = (0..40).filter(|&x| at(&w, x, 39).mat == GRASS).count();
+    assert_eq!(count(&w, GRASS) , base, "floating grass should be gone");
+}
+
+#[test]
+fn clay_bakes_cement_sets_snow_melts() {
+    let mut w = World::new(40, 40, false);
+    fill(&mut w, 0, 30, 40, 40, CLAY);
+    for _ in 0..300 { w.tool(2, 20., 35., 20., 35., 30., true, 0.7); w.step(); }
+    assert!(found(&w, F_BRICK));
+    let mut w = World::new(40, 40, false);
+    fill(&mut w, 0, 30, 40, 40, WATER);
+    fill(&mut w, 10, 5, 30, 15, CEMENT);
+    run(&mut w, 1500);
+    assert!(count(&w, CONCRETE) > 40);
+    let mut w = World::new(40, 40, false);
+    fill(&mut w, 0, 36, 40, 40, SNOW);
+    run(&mut w, 6000);
+    assert_eq!(count(&w, SNOW), 0);
+}
+
+#[test]
+fn nothing_freezes_in_mid_air() {
+    // Melt a stone ceiling and let it drip.
+    let mut w = World::new(100, 150, false);
+    fill(&mut w, 20, 10, 80, 14, STONE);
+    for _ in 0..120 { w.tool(2, 50., 12., 50., 12., 40., true, 1.); w.step(); }
+    run(&mut w, 5000);
+    assert!(count(&w, STONE) > 100);
+    // Every bit of stone must now hang together with the floor.
+    let mut reached = vec![false; w.cells.len()];
+    let mut todo: Vec<usize> = (0..100).map(|x| 150 * w.w + x + 1).collect();
+    while let Some(i) = todo.pop() {
+        if reached[i] || w.cells[i].mat != STONE { continue; }
+        reached[i] = true;
+        for dy in [-1, 0, 1] { for dx in [-1, 0, 1] { todo.push((i as isize + dy * w.w as isize + dx) as usize); } }
+    }
+    let floating = (0..w.cells.len()).filter(|&i| w.cells[i].mat == STONE && !reached[i]).count();
+    assert_eq!(floating, 0);
+    assert!(w.cells.iter().all(|c| c.flags & LOOSE == 0), "landed stone should be fixed again");
+}

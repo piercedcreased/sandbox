@@ -53,8 +53,14 @@ export const engine = {
   air: () => ({ w: x.air_width!(), h: x.air_height!(), data: new Float32Array(x.memory.buffer, x.air_ptr!() >>> 0, x.air_width!() * x.air_height!()) }),
   /** Call after writing into cells(). */
   restored: () => void x.restored!(),
+  /** How hard powders landed since the last call, by kind of sound. */
+  sounds(): Float32Array {
+    const s = new Float32Array(x.memory.buffer, x.sounds_ptr!() >>> 0, 6).slice();
+    x.quiet!();
+    return s;
+  },
   found: () => (BigInt(x.found_high!() >>> 0) << 32n) | BigInt(x.found_low!() >>> 0),
-  stroke(b: Brush, ax: number, ay: number, bx: number, by: number, o: { size: number; square: boolean; over: boolean; dye: string }) {
+  stroke(b: Brush, ax: number, ay: number, bx: number, by: number, o: { size: number; square: boolean; over: boolean; dye: string; loose?: boolean }) {
     if (b.tool) return void x.tool!(b.tool, ax, ay, bx, by, o.size, +o.square, 1);
     let dye = 0;
     if (b.dye) {
@@ -63,7 +69,7 @@ export const engine = {
       dye = 0xffffff - rgb || 1;
     }
     const density = { solid: 1, wall: 1, liquid: 0.6, powder: 0.35, gas: 0.3, fire: 0.3 }[b.kind] ?? 1;
-    x.paint!(ax, ay, bx, by, o.size, +o.square, +o.over, o.size < 1.5 ? 1 : density, b.mat, b.temp, b.ph, dye);
+    x.paint!(ax, ay, bx, by, o.size, +o.square, +o.over, o.size < 1.5 ? 1 : density, b.mat, b.temp, b.ph, dye, +(!!o.loose && b.kind === "solid"));
   },
   /** What is under the pointer. */
   inspect(cx: number, cy: number) {

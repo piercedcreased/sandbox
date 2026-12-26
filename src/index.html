@@ -21,6 +21,7 @@
     <div class="set">
       <label>Brush <input id="size" type="range" min="1" max="60" step="1"><output id="sizeout"></output></label>
       <button id="shape" title="Round or square brush"><span></span></button>
+      <button id="loose" aria-pressed="false" hidden title="Blocks you paint fall and pile up like sand. Paint over a block to switch it. (F)">Loose</button>
       <label id="dyelabel" hidden>Colour <input id="dye" type="color"></label>
       <button id="over" aria-pressed="false" title="Paint over what is already there">Paint over</button>
     </div>
@@ -28,6 +29,7 @@
       <label>Look <select id="look"></select></label>
       <label>Data <select id="data"></select></label>
       <button id="undo" title="Undo (Ctrl+Z)">Undo</button>
+      <button id="mute" title="Sound on or off (M)"></button>
       <button data-drawer="book">Notebook <b id="count"></b></button>
       <button data-drawer="saves">Scenes</button>
       <button data-drawer="options">Options</button>

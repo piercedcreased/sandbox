@@ -36,13 +36,14 @@ fn main() {
             format!("Some(Phase{{t:{:?},to:{},latent:{:?}}})", num(&p["t"], 0.), mat(&p["to"]), num(&p["latent"], 0.))
         };
         let c = |i: usize| m["color"][i].as_i64().unwrap();
-        writeln!(o, "Mat{{kind:Kind::{kind},density:{:?},cond:{:?},cap:{:?},slide:{:?},flow:{},visc:{:?},temp:{:?},color:[{},{},{}],vary:{},clear:{},absorb:{},hot:{},cold:{},ignite:{:?},burn_temp:{:?},burn_rate:{:?},flame:{:?},smoky:{:?},ash:{},charred:{},corrode:{:?},corrode_to:{}}},",
+        writeln!(o, "Mat{{kind:Kind::{kind},density:{:?},cond:{:?},cap:{:?},slide:{:?},flow:{},visc:{:?},temp:{:?},color:[{},{},{}],vary:{},clear:{},absorb:{},hot:{},cold:{},ignite:{:?},burn_temp:{:?},burn_rate:{:?},flame:{:?},smoky:{:?},ash:{},charred:{},corrode:{:?},corrode_to:{},sticky:{},sound:{}}},",
             num(&m["density"], 0.), num(&m["cond"], 0.), num(&m["cap"], 1.), num(&m["slide"], 1.),
             num(&m["flow"], 0.) as i32, num(&m["visc"], 0.), num(&m["temp"], 20.), c(0), c(1), c(2),
             num(&m["vary"], 0.) as i32, m["clear"] == true, m["absorb"] == true,
             phase(&m["hot"]), phase(&m["cold"]), num(&m["ignite"], 0.), num(&m["burnTemp"], 0.),
             num(&m["burnRate"], 0.), num(&m["flame"], 0.), num(&m["smoky"], 0.),
-            mat(&m["ash"]), mat(&m["char"]), num(&m["corrode"], 0.), mat(&m["corrodeTo"])).unwrap();
+            mat(&m["ash"]), mat(&m["char"]), num(&m["corrode"], 0.), mat(&m["corrodeTo"]), num(&m["sticky"], 0.) as u8,
+            ["grain", "rock", "soft", "glass", "wood", "metal"].iter().position(|s| *s == m["sound"].as_str().unwrap_or(if m["kind"] == "solid" { "rock" } else { "grain" })).expect("unknown sound")).unwrap();
     }
     writeln!(o, "];\npub static REACTIONS: [Reaction; {}] = [", reactions.len()).unwrap();
     for r in &reactions {

@@ -1,6 +1,7 @@
 import { BRUSHES, GROUPS, MATERIALS, engine, loadEngine } from "./engine";
 import { LOOKS, Renderer, VIEWS, type ViewOptions } from "./gl";
 import { History, pack, slots, unpack, type Slot } from "./saves";
+import { Sound } from "./sound";
 import { starterScene } from "./starter";
 import discoveries from "../data/discoveries.json";
 import pkg from "../package.json";
@@ -15,7 +16,7 @@ const SPEEDS = [0.1, 0.25, 0.5, 1, 2, 4, 8, 0];
 const SIZES: [string, number, number][] = [["Small", 320, 180], ["Medium", 640, 360], ["Large", 960, 540], ["Huge", 1920, 1080]];
 
 const defaults = {
-  brush: "sand", size: 6, square: false, over: false, dye: "#d0308c", speed: 1,
+  brush: "sand", size: 6, square: false, over: false, loose: false, sound: true, volume: 0.6, dye: "#d0308c", speed: 1,
   look: 0, view: 0, viewMix: 0.85, bloom: 0.6, light: 1, grain: 1, calm: matchMedia("(prefers-reduced-motion: reduce)").matches,
   gravity: 0, ambient: 20, open: false, background: false, outline: true, found: [] as string[],
 };
@@ -26,6 +27,7 @@ const keep = () => { try { localStorage.setItem("settings", JSON.stringify(S)); 
 
 const canvas = $<HTMLCanvasElement>("view"), ring = $("ring");
 const history = new History();
+const sound = new Sound();
 let renderer: Renderer;
 let paused = false, rewinding = false, dirty = true, redraw = true;
 let pointer: { x: number; y: number; inside: boolean } = { x: 0, y: 0, inside: false };
@@ -65,6 +67,7 @@ function pick(id: string) {
   S.brush = id;
   for (const b of document.querySelectorAll<HTMLElement>(".mat")) b.setAttribute("aria-pressed", String(b.dataset.id === id));
   $("dyelabel").hidden = !BRUSHES[id]!.dye;
+  $("loose").hidden = BRUSHES[id]!.kind !== "solid";
   keep();
 }
 
@@ -220,6 +223,8 @@ function frame(now: number) {
       if (!S.speed) owed = 0;
     }
   }
+  const landed = engine.sounds();
+  if (S.sound && !rewinding) sound.play(landed);
   renderer.frame(S as ViewOptions, now / 1000, redraw);
   redraw = false;
   frames++;
@@ -310,7 +315,15 @@ function drawer(name: string) {
   if (name === "saves" && !same) void drawSlots();
 }
 
+function setLoose(on: boolean) { S.loose = on; $("loose").setAttribute("aria-pressed", String(on)); keep(); }
+function setSound(on: boolean) { S.sound = on; $("mute").textContent = on ? "Sound on" : "Sound off"; keep(); }
+
 function buildControls() {
+  setLoose(S.loose);
+  setSound(S.sound);
+  $("loose").onclick = () => setLoose(!S.loose);
+  $("mute").onclick = () => setSound(!S.sound);
+  for (const e of ["pointerdown", "keydown"]) addEventListener(e, () => sound.wake(S.volume));
   $("play").onclick = () => setPaused(!paused);
   $("stepper").onclick = step;
   $("undo").onclick = undo;
@@ -344,6 +357,8 @@ function buildControls() {
     else if (key === "]") resizeBrush(1);
     else if (key === "r") rewinding = true;
     else if (key === "e") pick("erase");
+    else if (key === "f") setLoose(!S.loose);
+    else if (key === "m") setSound(!S.sound);
     else if (key === "l") { const s = $<HTMLSelectElement>("look"); s.value = String((S.look + 1) % LOOKS.length); s.dispatchEvent(new Event("change")); }
     else if (key === "escape" && !$("drawer").hidden) drawer($("drawer").dataset.open!);
   });
@@ -373,10 +388,10 @@ function buildOptions() {
     s.onchange = () => { on(+s.value); keep(); redraw = true; };
     return s;
   };
-  const slider = (key: "bloom" | "light" | "grain" | "viewMix", max: number) => {
+  const slider = (key: "bloom" | "light" | "grain" | "viewMix" | "volume", max: number) => {
     const s = el("input", { type: "range", min: "0", max: String(max), step: "0.05" });
     s.value = String(S[key]);
-    s.oninput = () => { S[key] = +s.value; keep(); };
+    s.oninput = () => { S[key] = +s.value; if (key === "volume") sound.volume(S.volume); keep(); };
     return s;
   };
   const check = (label: string, key: "calm" | "background" | "outline", on = () => {}) => {
@@ -408,8 +423,10 @@ function buildOptions() {
     check("Show brush outline", "outline", placeRing),
     check("Reduce flashing", "calm"),
     check("Keep running when minimised", "background"),
+    el("h3", {}, "Sound"),
+    field("Volume", slider("volume", 1)),
     el("h3", {}, "Keys"),
-    el("p", {}, "Space pauses, full stop steps once, hold R to rewind, Ctrl+Z undoes. The wheel or [ and ] change brush size. Right-click erases, middle-click picks a material, hold Shift for a straight line. L changes the look, E picks the eraser."),
+    el("p", {}, "Space pauses, full stop steps once, hold R to rewind, Ctrl+Z undoes. The wheel or [ and ] change brush size. Right-click erases, middle-click picks a material, hold Shift for a straight line. L changes the look, E picks the eraser, F makes blocks loose, M turns sound on or off."),
     el("h3", {}, "Version"),
     el("p", { id: "version" }),
     el("button", { id: "check" }),

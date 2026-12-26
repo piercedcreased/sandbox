@@ -1,7 +1,8 @@
-**Fast updates, and a dot for a cursor**
+**Gardens, loose blocks and sound**
 
-- From this version on, most updates are under 1 MB and switch over in about a second, without reinstalling.
-- Fixed Restart now sometimes not reopening the game: a double-click could cancel the reopening.
-- When a bigger update does need the installer, a small progress window shows.
-- The pointer is a little dot that grows into a hollow circle as the brush gets bigger.
-- Options has a Check for updates button.
+- New Loose switch for stone, wood, iron and every other block: they fall and pile up like sand. Paint over a block to switch it.
+- Dirt, seeds, grass and flowers. Seeds grow on damp dirt, grass spreads, and flowers take the colour of the dye you water them with.
+- Gravel, clay that bakes into brick, snow, and cement that sets into concrete.
+- Simple sounds when powders and loose blocks land, with a volume slider and a switch.
+- Fixed: melted stone no longer freezes in mid-air. It keeps falling until it lands.
+- Five new discoveries.

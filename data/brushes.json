@@ -1,10 +1,11 @@
 {
 "groups":[
- {"name":"Powders","items":["sand","salt","lye","charcoal","rust","quicklime","ash"]},
+ {"name":"Tools","items":["erase","heat","cool","stir"]},
+ {"name":"Powders","items":["sand","dirt","gravel","clay","snow","salt","cement","lye","charcoal","rust","quicklime","ash"]},
  {"name":"Liquids","items":["water","acid","dye","oil","lava"]},
- {"name":"Solids","items":["stone","wood","iron","limestone","glass","ice","wall"]},
- {"name":"Gases and fire","items":["fire","steam","smoke","co2","hydrogen"]},
- {"name":"Tools","items":["erase","heat","cool","stir"]}
+ {"name":"Solids","items":["stone","wood","brick","concrete","iron","limestone","glass","ice","wall"]},
+ {"name":"Plants","items":["seed","grass"]},
+ {"name":"Gases and fire","items":["fire","steam","smoke","co2","hydrogen"]}
 ],
 "special":{
  "acid":{"name":"Acid","mat":"water","ph":-120,"color":[150,196,60],"about":"Water at full acid strength. Dilute it, or cancel it with lye."},

@@ -41,9 +41,10 @@ fn shade(c: &Cell) -> ([u8; 3], u8, u8) {
     let kind = match m.kind {
         Kind::Empty => 0, Kind::Powder => 1, Kind::Liquid => 2, Kind::Solid | Kind::Wall => 3, Kind::Gas => 4, Kind::Fire => 5,
     };
-    let kind = if m.clear { 6 } else { kind };
+    let loose = c.flags & LOOSE != 0;
+    let kind = if m.clear { 6 } else if loose { 1 } else { kind };
     if m.kind == Kind::Empty { return (m.color, 0, 0); }
-    let grain = (c.var as i32 - 128) * m.vary / 128;
+    let grain = (c.var as i32 - 128) * (m.vary + if loose { 16 } else { 0 }) / 128;
     let mut p = m.color.map(|v| (v as i32 + grain) as f32);
     if c.mat == WATER || c.mat == ICE {
         if c.ph < 0 { mix(&mut p, [150., 196., 60.], -c.ph as f32 / 127. * 0.85); }
@@ -51,7 +52,7 @@ fn shade(c: &Cell) -> ([u8; 3], u8, u8) {
         mix(&mut p, [150., 186., 206.], c.salt as f32 / 255. * 0.35);
     }
     let strength = c.dye.iter().copied().max().unwrap() as f32 / 255.;
-    if strength > 0. {
+    if strength > 0. && c.mat != GRASS {
         let ink = c.dye.map(|d| 250. - d as f32 * 0.86);
         mix(&mut p, ink, (strength * 1.5).min(0.92) * if m.kind == Kind::Powder { 0.7 } else { 1. });
     }

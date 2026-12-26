@@ -31,12 +31,15 @@ export! {
     fn set_edges(open: u32) { world().set_edges(open != 0) }
     fn found_low() -> u32 { world().found as u32 }
     fn found_high() -> u32 { (world().found >> 32) as u32 }
-    fn paint(x0: f32, y0: f32, x1: f32, y1: f32, r: f32, square: u32, over: u32, density: f32, mat: u32, t: f32, ph: i32, dye: u32) {
-        let brush = Cell { mat: mat as u8, t, ph: ph as i8, dye: [(dye >> 16) as u8, (dye >> 8) as u8, dye as u8], ..AIR };
+    fn paint(x0: f32, y0: f32, x1: f32, y1: f32, r: f32, square: u32, over: u32, density: f32, mat: u32, t: f32, ph: i32, dye: u32, loose: u32) {
+        let brush = Cell { mat: mat as u8, t, ph: ph as i8, dye: [(dye >> 16) as u8, (dye >> 8) as u8, dye as u8], flags: if loose != 0 { LOOSE } else { 0 }, ..AIR };
         world().paint(x0, y0, x1, y1, r, square != 0, over != 0, density, brush)
     }
     fn tool(id: u32, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, square: u32, power: f32) {
         world().tool(id as u8, x0, y0, x1, y1, r, square != 0, power)
     }
+    /// Six loudness totals since the last call to `quiet`.
+    fn sounds_ptr() -> *const f32 { world().sounds.as_ptr() }
+    fn quiet() { world().sounds = [0.; 6] }
     fn awake_chunks() -> u32 { world().awake.iter().filter(|a| **a > 0).count() as u32 }
 }
