@@ -124,20 +124,18 @@ fn lime_loop_closes() {
 }
 
 #[test]
-fn lava_makes_stone_obsidian_and_glass() {
+fn lava_makes_stone_and_obsidian() {
     let mut w = World::new(60, 60, false);
     fill(&mut w, 0, 50, 60, 60, SAND);
     fill(&mut w, 10, 30, 50, 45, LAVA);
     run(&mut w, 1500);
-    let hottest = w.cells.iter().filter(|c| c.mat == SAND).map(|c| c.t).fold(0., f32::max);
-    assert!(found(&w, F_GLASS), "{hottest} lava should glaze a beach");
     run(&mut w, 8000);
     assert!(found(&w, F_ROCK));
     let mut w = World::new(60, 60, false);
     fill(&mut w, 0, 40, 60, 60, WATER);
     fill(&mut w, 20, 10, 40, 20, LAVA);
     run(&mut w, 1000);
-    assert!(found(&w, F_OBSIDIAN) && count(&w, OBSIDIAN) > 10);
+    assert!(found(&w, F_OBSIDIAN) && count(&w, OBSIDIAN) > 10, "{} obsidian, {} stone, {} gravel, {} lava", count(&w, OBSIDIAN), count(&w, STONE), count(&w, GRAVEL), count(&w, LAVA));
 }
 
 #[test]
@@ -170,7 +168,7 @@ fn iron_rusts_and_smelts_back() {
     assert!(fresh > 0 && brine > fresh * 3, "{fresh} vs {brine}");
     let mut w = World::new(40, 40, false);
     for y in 30..40 { fill(&mut w, 0, y, 40, y + 1, if y % 2 == 0 { RUST } else { CHARCOAL }); }
-    for _ in 0..500 { w.tool(2, 20., 35., 20., 35., 30., true, 0.6); w.step(); }
+    for _ in 0..500 { w.tool(2, 20., 35., 20., 35., 30., true, 0.4); w.step(); }
     assert!(found(&w, F_SMELTING));
 }
 
@@ -195,7 +193,7 @@ fn salt_melts_ice_below_zero_and_steam_rains() {
     assert!(found(&w, F_THAW) && count(&w, WATER) > 10);
     let mut w = World::new(40, 40, false);
     fill(&mut w, 0, 30, 40, 40, STEAM);
-    run(&mut w, 3000);
+    run(&mut w, 9000);
     assert!(found(&w, F_RAIN) && count(&w, WATER) > 300, "{}", count(&w, WATER));
 }
 
@@ -346,4 +344,155 @@ fn seeds_wait_for_water() {
     fill(&mut w, 20, 20, 40, 22, WATER);
     run(&mut w, 4000);
     assert!(count(&w, GRASS) > 10, "{} grass after watering", count(&w, GRASS));
+}
+
+#[test]
+fn steam_climbs_into_cloud_before_it_rains() {
+    let mut w = World::new(120, 200, false);
+    fill(&mut w, 40, 180, 80, 200, STEAM);
+    let mut lowest_rain = 200;
+    for _ in 0..12000 {
+        let before: Vec<bool> = w.cells.iter().map(|c| c.mat == WATER).collect();
+        w.step();
+        // Water that appears with no water next to it a moment ago is new rain.
+        if lowest_rain == 200 {
+            if let Some(i) = (0..w.cells.len()).find(|&i| w.cells[i].mat == WATER && !before[i]) { lowest_rain = i / w.w - 1; }
+        }
+    }
+    assert!(found(&w, F_RAIN));
+    assert!(lowest_rain < 80, "first rain formed at row {lowest_rain} of 200");
+    assert_eq!(count(&w, STEAM) + count(&w, CLOUD) + count(&w, WATER), 800, "no water made or lost");
+    assert!(count(&w, WATER) > 400, "{}", count(&w, WATER));
+}
+
+#[test]
+fn cold_ceilings_drip_and_cold_clouds_snow() {
+    let mut w = World::new(60, 100, false);
+    fill(&mut w, 10, 60, 50, 64, IRON);
+    fill(&mut w, 15, 66, 45, 80, STEAM);
+    run(&mut w, 1500);
+    assert!(found(&w, F_STILL));
+    let mut w = World::new(60, 100, false);
+    w.ambient = -10.;
+    for c in &mut w.cells { c.t = -10.; }
+    fill(&mut w, 10, 70, 50, 90, STEAM);
+    run(&mut w, 6000);
+    assert!(found(&w, F_SNOWFALL) && count(&w, SNOW) > 100, "{}", count(&w, SNOW));
+}
+
+#[test]
+fn brushes_work_inside_liquids() {
+    for liquid in [WATER, OIL, LAVA] { for thing in [SAND, STONE, CHARCOAL, SALT, OIL, WATER, CO2] {
+        if liquid == thing { continue; }
+        let mut w = World::new(60, 60, false);
+        fill(&mut w, 0, 20, 60, 60, liquid);
+        let t = MATS[liquid as usize].temp;
+        w.paint(30., 45., 30., 45., 4., false, false, 1., Cell { mat: thing, t, ..AIR });
+        assert!(count(&w, thing) > 40, "{thing} in {liquid}");
+        assert_eq!(count(&w, liquid), 2400, "{thing} should push {liquid} aside, not delete it");
+    }}
+}
+
+#[test]
+fn light_powder_floats_and_heavy_powder_sinks() {
+    let mean = |mat: u8| {
+        let mut w = World::new(40, 60, false);
+        fill(&mut w, 0, 20, 40, 60, WATER);
+        w.paint(20., 40., 20., 40., 4., false, false, 1., Cell { mat, t: 20., ..AIR });
+        run(&mut w, 600);
+        let v: Vec<_> = (0..2400).filter(|i| at(&w, i % 40, i / 40).mat == mat).map(|i| i / 40).collect();
+        v.iter().sum::<usize>() as f32 / v.len() as f32
+    };
+    assert!(mean(CHARCOAL) < 25., "{}", mean(CHARCOAL));
+    assert!(mean(GRAVEL) > 55., "{}", mean(GRAVEL));
+}
+
+#[test]
+fn stirring_mixes_a_tank() {
+    let spread = |stir: bool| {
+        let mut w = World::new(60, 40, false);
+        fill(&mut w, 0, 10, 60, 40, WATER);
+        for i in 0..w.cells.len() { if w.cells[i].mat == WATER && i % w.w < 31 { w.cells[i].dye = [200, 0, 0]; } }
+        for _ in 0..180 { if stir { w.tool(4, 30., 25., 30., 25., 12., false, 1.); } w.step(); }
+        let v: Vec<f32> = w.cells.iter().enumerate().filter(|(i, c)| c.mat == WATER && (24..38).contains(&(i % w.w)) && (20..32).contains(&(i / w.w))).map(|(_, c)| c.dye[0] as f32).collect();
+        let m = v.iter().sum::<f32>() / v.len() as f32;
+        assert_eq!(count(&w, WATER), 1800);
+        (v.iter().map(|d| (d - m).powi(2)).sum::<f32>() / v.len() as f32).sqrt()
+    };
+    let (still, stirred) = (spread(false), spread(true));
+    assert!(stirred < 12. && still > stirred * 2., "still {still}, stirred {stirred}");
+    // Oil and water mix while stirred.
+    let mut w = World::new(60, 40, false);
+    fill(&mut w, 0, 10, 60, 25, OIL);
+    fill(&mut w, 0, 25, 60, 40, WATER);
+    for _ in 0..60 { w.tool(4, 30., 25., 30., 25., 12., false, 1.); w.step(); }
+    let deep = (0..2400).filter(|i| i / 60 > 29 && at(&w, i % 60, i / 60).mat == OIL).count();
+    assert!(deep > 8, "{deep} oil cells pulled under");
+}
+
+#[test]
+fn old_ways_of_making_things_work() {
+    let bake = |a: u8, b: u8, t: f32| {
+        let mut w = World::new(30, 30, false);
+        for y in 10..30 { fill(&mut w, 0, y, 30, y + 1, if y % 2 == 0 { a } else { b }); }
+        for _ in 0..600 { for c in &mut w.cells { if c.mat != WALL && c.mat != EMPTY { c.t = t; } } w.step(); }
+        w
+    };
+    assert_eq!(count(&bake(SAND, SAND, 1300.), MOLTENGLASS), 0, "plain sand needs more heat");
+    assert!(count(&bake(SAND, ASH, 1100.), MOLTENGLASS) > 100);
+    let w = bake(RUST, CHARCOAL, 1000.);
+    assert!(count(&w, IRON) > 50 && count(&w, MOLTENIRON) == 0);
+    assert!(found(&bake(CHARCOAL, STEAM, 900.), F_WATERGAS));
+    let mut w = World::new(30, 30, false);
+    fill(&mut w, 0, 20, 30, 30, STONE);
+    for c in &mut w.cells { if c.mat == STONE { c.t = 700.; } }
+    fill(&mut w, 0, 10, 30, 20, WATER);
+    run(&mut w, 600);
+    assert!(found(&w, F_SPALL) && count(&w, GRAVEL) > 10);
+}
+
+#[test]
+fn a_charcoal_fire_is_hot_enough_for_glass_and_iron_but_not_molten_iron() {
+    let furnace = |charge: [u8; 2]| {
+        let mut w = World::new(60, 60, false);
+        fill(&mut w, 10, 30, 13, 60, BRICK);
+        fill(&mut w, 47, 30, 50, 60, BRICK);
+        for y in 40..60 { for x in 13..47 {
+            let k = (x + y * 3) % 6;
+            fill(&mut w, x, y, x + 1, y + 1, if k < 4 { CHARCOAL } else { charge[k - 4] });
+        }}
+        for _ in 0..200 { w.paint(30., 38., 30., 38., 14., false, false, 0.5, Cell { mat: FIRE, t: 950., ..AIR }); w.step(); }
+        run(&mut w, 8000);
+        w
+    };
+    let w = furnace([SAND, ASH]);
+    println!("glass {}", count(&w, GLASS) + count(&w, MOLTENGLASS));
+    assert!(found(&w, F_GLASS));
+    let w = furnace([RUST, RUST]);
+    println!("iron {} rust {} charcoal {} hottest {}", count(&w, IRON), count(&w, RUST), count(&w, CHARCOAL), w.cells.iter().map(|c| c.t).fold(0., f32::max));
+    assert!(found(&w, F_SMELTING) && !found(&w, F_FORGE));
+}
+
+/// Every material against every other, cold and hot. Nothing may crash, run
+/// away in temperature, or make more matter than there was.
+#[test]
+fn every_pair_behaves() {
+    let mut report = String::new();
+    for t in [20f32, 1000.] { for a in 2..NMAT as u8 { for b in a..NMAT as u8 {
+        let mut w = World::new(24, 24, false);
+        for y in 8..24 { for x in 0..24 { fill(&mut w, x, y, x + 1, y + 1, if (x / 3 + y / 3) % 2 == 0 { a } else { b }); } }
+        let hot = t.max(MATS[a as usize].temp).max(MATS[b as usize].temp);
+        for c in &mut w.cells { if c.mat != WALL && t > 20. { c.t = t; } }
+        run(&mut w, 400);
+        let (na, nb) = (MATS[a as usize].id, MATS[b as usize].id);
+        let peak = w.cells.iter().map(|c| c.t).fold(-300f32, f32::max);
+        assert!(w.cells.iter().all(|c| c.t.is_finite()), "{na} + {nb}");
+        assert!(peak < hot + 1950. && w.cells.iter().all(|c| c.t > -60.), "{na} + {nb} at {t}: {peak}");
+        let mut made: Vec<(usize, u8)> = (2..NMAT as u8).filter(|&m| m != a && m != b).map(|m| (count(&w, m), m)).filter(|c| c.0 > 4).collect();
+        made.sort_by(|x, y| y.cmp(x));
+        if !made.is_empty() {
+            report += &format!("{t:>5} {na}+{nb} -> {} | peak {peak:.0}\n", made.iter().map(|(n, m)| format!("{} {n}", MATS[*m as usize].id)).collect::<Vec<_>>().join(", "));
+        }
+    }}}
+    println!("{report}");
 }

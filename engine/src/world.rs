@@ -363,21 +363,23 @@ impl World {
         }
         if let Some(p) = &mt.cold {
             if c.t < p.t {
-                self.become_mat(i, p.to);
+                // Lava chilled by water has no time to form crystals.
+                let quenched = c.mat == LAVA && (self.beside(i, WATER).is_some() || self.beside(i, STEAM).is_some());
+                self.become_mat(i, if quenched { OBSIDIAN } else { p.to });
                 self.cells[i].t += p.latent;
                 self.drop_if_loose(i);
-                if p.to == STONE { self.find(F_ROCK); }
+                if quenched { self.find(F_OBSIDIAN); } else if p.to == STONE { self.find(F_ROCK); }
                 return;
             }
         }
         match c.mat {
             WATER => if self.water(i, c) { return; },
             ICE => if self.ice(i, c) { return; },
-            STEAM => if c.t < 70. && self.chance(0.03) {
-                self.become_mat(i, WATER);
-                self.find(F_RAIN);
+            STEAM => if self.condense(i, c, down) { return; },
+            CLOUD => {
+                if !self.condense(i, c, down) && !self.rain(i, c, down) { self.move_cloud(i, down, side); }
                 return;
-            },
+            }
             FIRE => if self.fire(i, c) { return; },
             SMOKE => if self.chance(0.25) {
                 self.cells[i].life = c.life.saturating_add(1);
@@ -403,6 +405,113 @@ impl World {
         }
     }
 
+    /// Steam turns back into water under water or on a cold ceiling. In open air
+    /// it only becomes cloud, which has to climb and gather before it rains.
+    fn condense(&mut self, i: usize, c: Cell, down: isize) -> bool {
+        if c.t > 95. { return false; }
+        let above = (i as isize - down) as usize;
+        let b = self.cells[above];
+        let ceiling = b.mat != ICE && !self.is_border(above) && matches!(m(b.mat).kind, Kind::Solid | Kind::Wall | Kind::Powder);
+        if down != 0 && b.mat == WATER && self.chance(0.3) {
+            self.become_mat(i, WATER);
+            return true;
+        }
+        if down != 0 && ceiling && b.t < 70. && self.chance(0.01) {
+            self.become_mat(i, WATER);
+            self.find(F_STILL);
+            return true;
+        }
+        if c.mat == STEAM && c.t < 75. && self.chance(0.1) {
+            self.become_mat(i, CLOUD);
+            return true;
+        }
+        false
+    }
+
+    /// How far a cell is from the sky, and how tall the world is.
+    fn depth(&self, i: usize) -> (usize, usize) {
+        let (x, y) = (i % self.w, i / self.w);
+        match self.gravity {
+            1 => (self.w - 2 - x, self.w - 2),
+            2 => (self.h - 2 - y, self.h - 2),
+            3 => (x - 1, self.w - 2),
+            _ => (y - 1, self.h - 2),
+        }
+    }
+
+    /// Every bit of cloud floats at its own height, in the top fifth of the world.
+    fn aloft(&self, i: usize, c: &Cell) -> bool {
+        let (depth, tall) = self.depth(i);
+        // Once it has arrived it may drift anywhere in the sky.
+        depth <= if c.life > 0 { tall / 5 } else { tall * (8 + c.var as usize / 32) / 100 }
+    }
+
+    /// Droplets grow (`life`) while a cloud hangs in the sky or under a roof.
+    /// Heavy ones fall, sooner in the thick of a cloud than in a thin wisp.
+    fn rain(&mut self, i: usize, c: Cell, down: isize) -> bool {
+        if down == 0 { return false; }
+        if c.life < 200 {
+            let b = self.cells[(i as isize - down) as usize];
+            let settled = self.aloft(i, &c) || match m(b.mat).kind {
+                Kind::Solid | Kind::Wall | Kind::Powder => true,
+                _ => b.mat == CLOUD && b.life > 40,
+            };
+            if settled && self.chance(0.25) { self.cells[i].life = c.life + 1; }
+            return false;
+        }
+        let thick = self.neighbours().iter().filter(|d| self.cells[(i as isize + *d) as usize].mat == CLOUD).count() >= 2;
+        if !self.chance(if thick { 0.002 } else { 0.0003 }) { return false; }
+        let snow = c.t < 0.;
+        self.become_mat(i, if snow { SNOW } else { WATER });
+        self.find(if snow { F_SNOWFALL } else { F_RAIN });
+        true
+    }
+
+    /// In the sky, a wisp looks a little way off and drifts towards other
+    /// cloud. Looking further sideways than up and down keeps clouds wide.
+    fn gather(&self, i: usize, r: u32, up: isize, side: isize) -> Option<isize> {
+        let (far, high) = ((r >> 4 & 31) as isize - 15, (r >> 12 & 15) as isize - 7);
+        let (depth, tall) = self.depth(i);
+        // Look no further than the edges of the sky.
+        let there = depth as isize - high;
+        if there < tall as isize / 25 || there > tall as isize / 5 { return None; }
+        let across = if side == 1 { i % self.w } else { i / self.w } as isize + far;
+        if across < 1 || across > if side == 1 { self.w } else { self.h } as isize - 2 { return None; }
+        let seen = self.cells[(i as isize + far * side + high * up) as usize].mat == CLOUD;
+        if !seen { return None; }
+        Some(if (r >> 20 & 3) < 2 { side * far.signum() } else { up * high.signum() }).filter(|d| *d != 0)
+    }
+
+    fn move_cloud(&mut self, i: usize, down: isize, side: isize) {
+        let c = self.cells[i];
+        self.wake(i);
+        let r = self.rand();
+        let s = if r & 1 == 0 { side } else { -side };
+        let up = -down;
+        let tries = if self.gravity == 4 || self.aloft(i, &c) {
+            let Some(d) = self.gather(i, r, up, side) else { return };
+            [d; 3]
+        } else {
+            match (r >> 8) & 7 { 0..=2 => [up, up + s, s], 3..=4 => [up + s, up, s], _ => [up, s, -s] }
+        };
+        for d in tries {
+            let j = (i as isize + d) as usize;
+            let b = self.cells[j];
+            let ok = match m(b.mat).kind {
+                Kind::Empty => true,
+                Kind::Gas => d == up && !matches!(b.mat, CLOUD | STEAM) && m(b.mat).density > m(CLOUD).density,
+                Kind::Liquid => d == up,
+                Kind::Wall => self.open_edges && self.is_border(j),
+                _ => false,
+            };
+            let shut = |k: isize| matches!(m(self.cells[(i as isize + k) as usize].mat).kind, Kind::Solid | Kind::Wall | Kind::Powder);
+            if ok && !(d == up + s && shut(s) && shut(up)) {
+                if self.go(i, j) { self.cells[j].stamp = self.tick as u8; }
+                return;
+            }
+        }
+    }
+
     /// Something that just turned solid in mid-air keeps falling until it lands.
     fn drop_if_loose(&mut self, i: usize) {
         if self.down == 0 || m(self.cells[i].mat).kind != Kind::Solid { return; }
@@ -425,12 +534,13 @@ impl World {
             MOLTENGLASS if from == SAND => self.find(F_GLASS),
             MOLTENIRON => self.find(F_FORGE),
             BRICK => self.find(F_BRICK),
-            QUICKLIME => {
+            QUICKLIME if from == LIMESTONE => {
                 self.find(F_QUICKLIME);
                 if let Some(j) = self.beside(i, EMPTY) { let t = self.cells[i].t * 0.5; self.cells[j] = self.fresh(CO2, t); self.wake(j); }
             }
             _ => {}
         }
+        if from == SLAKEDLIME { if let Some(j) = self.beside(i, EMPTY) { self.cells[j] = self.fresh(STEAM, 200.); self.wake(j); } }
         if from == SAND || from == CLAY { self.cells[i].wet = 0; }
     }
 
@@ -547,6 +657,18 @@ impl World {
                 }
             }
         }
+        // Falling snow and packed ice both give way to salt.
+        if c.mat == SALT && c.t > -21. {
+            if let Some(j) = self.beside(i, SNOW) {
+                self.wake(i);
+                if self.chance(0.05) {
+                    self.become_mat(j, WATER);
+                    self.cells[j].salt = 160;
+                    self.become_mat(i, EMPTY);
+                    return true;
+                }
+            }
+        }
         let Some(j) = self.beside(i, WATER) else { return false };
         let b = &mut self.cells[j];
         let ok = match c.mat {
@@ -629,7 +751,8 @@ impl World {
         if c.t < 3. || c.t > 50. { return false; }
         let (up, below) = ((i as isize - down) as usize, (i as isize + down) as usize);
         let soil = self.cells[below];
-        let fertile = |b: &Cell| b.mat == DIRT && b.wet > DAMP;
+        // Nothing grows in salted earth.
+        let fertile = |b: &Cell| b.mat == DIRT && b.wet > DAMP && b.salt < 60;
         if c.mat == SEED {
             if !fertile(&soil) { return false; }
             self.wake(i);
@@ -819,10 +942,12 @@ impl World {
         if r.to_a != ca.mat { self.become_mat(ia, r.to_a); }
         if r.to_b != cb.mat { self.become_mat(ib, r.to_b); }
         if m(ca.mat).kind == Kind::Liquid { self.drop_if_loose(ia); }
+        // Iron won from ore is a spongy lump, not part of a wall.
+        if ca.mat == RUST && r.to_a == IRON { self.cells[ia].flags |= LOOSE; }
         // Quenching cools towards lukewarm, never past it into deep cold.
         self.cells[ia].t = if r.heat_a < 0. { (ca.t + r.heat_a).max(ca.t.min(110.)) } else { ca.t + r.heat_a };
         self.cells[ib].t = if r.set_b > -900. { r.set_b } else { cb.t + r.heat_b };
-        self.find(r.find);
+        if r.find != 255 { self.find(r.find); }
         true
     }
 
@@ -884,6 +1009,17 @@ impl World {
                 if liquid { break; }
                 continue;
             }
+            // Anything lighter than the liquid on top of it bobs up. Lava and
+            // molten glass are too thick for that.
+            let up = (i as isize - down) as usize;
+            let b = self.cells[up];
+            let mb = m(b.mat);
+            if mb.kind == Kind::Liquid && mb.visc < 0.5 && Self::weight(&b) > mt.density + 40. {
+                self.wake(i);
+                if self.chance(0.5) { self.go(i, up); i = up; }
+                c.vel = 0;
+                break;
+            }
             let sticky = mt.sticky > 0 && c.wet > mt.sticky && !(self.chance(0.3) && self.beside(i, WATER).is_some());
             if !sticky {
                 let s = if self.rand() & 256 == 0 { side } else { -side };
@@ -928,6 +1064,12 @@ impl World {
             let j = (i as isize + down) as usize;
             if !self.passes(&c, j) { break; }
             let liquid = m(self.cells[j].mat).kind == Kind::Liquid;
+            if liquid {
+                // One step a tick, or the lighter liquid would shoot to the top
+                // at once and nothing stirred together would stay mixed.
+                if self.cells[j].stamp == self.tick as u8 || !self.chance(0.4) { self.wake(i); return; }
+                self.cells[j].stamp = self.tick as u8;
+            }
             if !self.go(i, j) { return; }
             i = j;
             fell = true;
@@ -1013,14 +1155,72 @@ impl World {
 
     // ---------------------------------------------------------------- brush
 
+    /// Push the liquid in this cell up to the surface to make room. Returns
+    /// false when it is sealed in.
+    fn displace(&mut self, i: usize) -> bool {
+        let up = match self.gravity { 1 => 1, 2 => self.w as isize, 3 => -1, _ => -(self.w as isize) };
+        let mut j = i;
+        loop {
+            j = (j as isize + up) as usize;
+            match m(self.cells[j].mat).kind {
+                Kind::Liquid | Kind::Powder => {}
+                Kind::Solid if self.cells[j].flags & LOOSE != 0 => {}
+                Kind::Empty | Kind::Gas | Kind::Fire => {
+                    self.cells[j] = Cell { vel: 0, ..self.cells[i] };
+                    self.wake(j);
+                    return true;
+                }
+                _ => return false,
+            }
+        }
+    }
+
+    /// Carry one cell round the pointer and along with the stroke.
+    fn swirl(&mut self, i: usize, x: f32, y: f32, dx: f32, dy: f32) {
+        if !self.chance(0.6) { return; }
+        let (px, py) = ((i % self.w) as f32 - 0.5 - x, (i / self.w) as f32 - 0.5 - y);
+        let far = (px * px + py * py).sqrt().max(1.);
+        let push = (dx * dx + dy * dy).sqrt().max(1.);
+        let (a, b) = (self.rand() >> 8 & 255, self.rand() >> 8 & 255);
+        let (ja, jb) = (a as f32 / 64. - 2., b as f32 / 64. - 2.);
+        let tx = (-py / far * 2.5 + dx / push * 2. + ja).round() as isize;
+        let ty = (px / far * 2.5 + dy / push * 2. + jb).round() as isize;
+        let (nx, ny) = ((i % self.w) as isize + tx, (i / self.w) as isize + ty);
+        if nx < 1 || ny < 1 || nx > self.w as isize - 2 || ny > self.h as isize - 2 { return; }
+        let j = ny as usize * self.w + nx as usize;
+        let loose = |c: &Cell| match m(c.mat).kind { Kind::Wall => false, Kind::Solid => c.flags & LOOSE != 0, _ => true };
+        // Don't reach through walls.
+        for k in 0..=4 {
+            let (sx, sy) = ((tx * k) as f32 / 4., (ty * k) as f32 / 4.);
+            let q = i as isize + sy.round() as isize * self.w as isize + sx.round() as isize;
+            if !loose(&self.cells[q as usize]) { return; }
+        }
+        let airy = |c: &Cell| matches!(m(c.mat).kind, Kind::Empty | Kind::Gas | Kind::Fire);
+        let (ca, cb) = (self.cells[i], self.cells[j]);
+        // Stir under the surface more than it splashes.
+        if i == j || airy(&ca) != airy(&cb) && !self.chance(0.15) { return; }
+        self.cells.swap(i, j);
+        if ca.mat == WATER && cb.mat == WATER { self.blend(i, j, cb, ca); }
+        self.wake(i);
+        self.wake(j);
+    }
+
     /// Draw a capsule from one point to another, in world coordinates.
     #[allow(clippy::too_many_arguments)]
     pub fn paint(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, square: bool, over: bool, density: f32, brush: Cell) {
         let solid = m(brush.mat).kind == Kind::Solid;
         self.each(x0, y0, x1, y1, r, square, |w, i| {
             let b = w.cells[i];
-            if brush.mat == WATER && b.mat == WATER && brush.dye != [0; 3] {
-                w.cells[i].dye = brush.dye;
+            if brush.mat == WATER && b.mat == WATER {
+                let c = &mut w.cells[i];
+                if brush.dye != [0; 3] { c.dye = brush.dye; }
+                else if brush.ph != 0 { c.ph = brush.ph; }
+                else if c.ph != 0 || c.salt > 0 || c.dye != [0; 3] {
+                    // Fresh water thins out whatever is dissolved.
+                    c.ph = (c.ph as i16 * 7 / 8) as i8;
+                    c.salt = (c.salt as u16 * 7 / 8) as u8;
+                    c.dye = c.dye.map(|d| (d as u16 * 7 / 8) as u8);
+                } else { return; }
                 w.wake(i);
                 return;
             }
@@ -1030,7 +1230,9 @@ impl World {
                 return;
             }
             let free = matches!(m(b.mat).kind, Kind::Empty | Kind::Fire) || (m(b.mat).kind == Kind::Gas && b.mat != brush.mat);
-            if !(free || over && b.mat != brush.mat) || !w.chance(density) { return; }
+            let fluid = m(b.mat).kind == Kind::Liquid && m(brush.mat).kind != Kind::Fire;
+            if !(free || (over || fluid) && b.mat != brush.mat) || !w.chance(density) { return; }
+            if fluid && !over { w.displace(i); }
             let f = w.fresh(brush.mat, brush.t);
             w.cells[i] = Cell { salt: brush.salt, ph: brush.ph, dye: brush.dye, flags: brush.flags, ..f };
             w.wake(i);
@@ -1045,12 +1247,7 @@ impl World {
                 1 => { w.cells[i] = AIR; w.cells[i].t = w.ambient; }
                 2 => w.cells[i].t = (w.cells[i].t + 14. * power).min(3000.),
                 3 => w.cells[i].t = (w.cells[i].t - 8. * power).max(-200.),
-                _ => {
-                    let d = w.neighbours()[(w.rand() >> 6) as usize & 3];
-                    let j = (i as isize + d) as usize;
-                    let loose = |c: u8| !matches!(m(c).kind, Kind::Solid | Kind::Wall);
-                    if loose(w.cells[i].mat) && loose(w.cells[j].mat) { w.cells.swap(i, j); w.wake(j); }
-                }
+                _ => return w.swirl(i, x1, y1, x1 - x0, y1 - y0),
             }
             w.wake(i);
         });
@@ -1062,8 +1259,13 @@ impl World {
         let hi = |a: f32, b: f32, n: usize| ((a.max(b) + r).ceil().max(-1.) + 1.).min(n as f32 - 2.) as usize;
         let (dx, dy) = (x1 - x0, y1 - y0);
         let len = (dx * dx + dy * dy).max(1e-6);
-        for y in lo(y0, y1)..=hi(y0, y1, self.h) {
-            for x in lo(x0, x1)..=hi(x0, x1, self.w) {
+        let (ya, yb, xa, xb) = (lo(y0, y1), hi(y0, y1, self.h), lo(x0, x1), hi(x0, x1, self.w));
+        // Lowest first, so liquid pushed up isn't trapped under what was just placed.
+        let (flip_y, flip_x) = (self.gravity != 2, self.gravity == 3);
+        for y in ya..=yb {
+            let y = if flip_y { ya + yb - y } else { y };
+            for x in xa..=xb {
+                let x = if flip_x { xa + xb - x } else { x };
                 let (px, py) = (x as f32 - 0.5 - x0, y as f32 - 0.5 - y0);
                 let k = ((px * dx + py * dy) / len).clamp(0., 1.);
                 let (ex, ey) = ((px - k * dx).abs(), (py - k * dy).abs());

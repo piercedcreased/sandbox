@@ -5,7 +5,7 @@
  {"name":"Liquids","items":["water","acid","dye","oil","lava"]},
  {"name":"Solids","items":["stone","wood","brick","concrete","iron","limestone","glass","ice","wall"]},
  {"name":"Plants","items":["seed","grass"]},
- {"name":"Gases and fire","items":["fire","steam","smoke","co2","hydrogen"]}
+ {"name":"Gases and fire","items":["fire","steam","cloud","smoke","co2","hydrogen"]}
 ],
 "special":{
  "acid":{"name":"Acid","mat":"water","ph":-120,"color":[150,196,60],"about":"Water at full acid strength. Dilute it, or cancel it with lye."},
@@ -13,5 +13,5 @@
  "erase":{"name":"Erase","tool":1,"color":[60,64,70],"about":"Clears whatever is there."},
  "heat":{"name":"Heat","tool":2,"color":[226,92,40],"about":"Warms what it touches, all the way to melting."},
  "cool":{"name":"Cool","tool":3,"color":[86,164,220],"about":"Chills what it touches, down to -200 °C."},
- "stir":{"name":"Stir","tool":4,"color":[128,136,140],"about":"Swirls loose material around."}
+ "stir":{"name":"Stir","tool":4,"color":[128,136,140],"about":"Swirls and mixes liquids, powders and gases. Hold it still or drag it."}
 }}

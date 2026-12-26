@@ -70,6 +70,7 @@ fn shade(c: &Cell) -> ([u8; 3], u8, u8) {
         glow = k * 0.95;
     }
     if c.mat == SMOKE { let k = c.life as f32 / 130.; mix(&mut p, [14., 17., 22.], k); }
+    if c.mat == CLOUD { mix(&mut p, [126., 136., 156.], c.life as f32 / 200. * 0.8); }
     if c.flags & BURNING != 0 { glow = f32::max(glow, 0.5); }
     (p.map(|v| v.clamp(0., 255.) as u8), kind * 32, (glow * 255.) as u8)
 }

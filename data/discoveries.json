@@ -1,11 +1,11 @@
 [
-{"id":"glass","name":"Glassmaking","hint":"Sand can take a lot of heat, but not endless heat.","text":"Sand melts near 900 °C (real sand needs more) and cools into glass."},
+{"id":"glass","name":"Glassmaking","hint":"Sand melts far more easily with the leftovers of a fire mixed in.","text":"Sand alone needs 1,700 °C. Ash or lye brings that down to about 900 °C, which is how glass was first made."},
 {"id":"obsidian","name":"Quenched lava","hint":"Cool lava as fast as you can.","text":"Lava that hits water freezes into obsidian."},
 {"id":"rock","name":"New rock","hint":"Leave lava alone for a while.","text":"Lava that cools slowly turns to stone."},
 {"id":"brine","name":"Brine","hint":"Some powders disappear in water.","text":"Salt dissolves until the water can hold no more."},
 {"id":"crystals","name":"Salt from the sea","hint":"Boil something that is not pure.","text":"Boiling brine leaves the salt behind."},
 {"id":"thaw","name":"Gritted road","hint":"Ice has an enemy in the powders.","text":"Salt lowers the melting point, so ice melts while still below zero."},
-{"id":"rain","name":"Rainmaker","hint":"What goes up as steam...","text":"Steam that cools falls back as pure water."},
+{"id":"rain","name":"Rainmaker","hint":"Send enough steam up into the sky.","text":"Steam climbs, gathers into cloud, and falls as pure water once the cloud is heavy."},
 {"id":"neutral","name":"Neutral ground","hint":"Two dangerous liquids make a harmless one.","text":"Acid and lye cancel out into warm salt water."},
 {"id":"fizz","name":"Fizz","hint":"Acid eats more than metal.","text":"Acid dissolves limestone and gives off carbon dioxide."},
 {"id":"hydrogen","name":"Bubbles off iron","hint":"Put a metal in acid.","text":"Acid on iron gives off hydrogen."},
@@ -14,8 +14,8 @@
 {"id":"slaking","name":"Fire from water","hint":"A white powder that hates getting wet.","text":"Quicklime and water make slaked lime and a lot of heat."},
 {"id":"limeloop","name":"Full circle","hint":"Give slaked lime the gas it lost.","text":"Slaked lime takes carbon dioxide back and becomes limestone again."},
 {"id":"rust","name":"Rust","hint":"Leave iron somewhere damp.","text":"Wet iron slowly rusts. Salt makes it much faster."},
-{"id":"smelting","name":"Smelting","hint":"Rust still has iron in it. Something black can get it out.","text":"Rust and charcoal above 900 °C give molten iron."},
-{"id":"forge","name":"Foundry","hint":"Make a metal pour.","text":"Iron melts at 1,500 °C."},
+{"id":"smelting","name":"Smelting","hint":"Rust still has iron in it. Something black can get it out.","text":"Hot rust gives up its oxygen to charcoal or hydrogen. The iron comes out as a solid, spongy lump, because it is still far below its melting point."},
+{"id":"forge","name":"Foundry","hint":"Make a metal pour.","text":"Iron melts at 1,538 °C, hotter than a charcoal fire."},
 {"id":"charcoal","name":"Charcoal burner","hint":"Burn wood without enough air.","text":"Wood starved of air chars instead of turning to ash."},
 {"id":"starve","name":"Sealed room","hint":"Shut a fire in.","text":"Fire uses up the air in a closed space and goes out."},
 {"id":"smother","name":"Invisible blanket","hint":"A heavy gas can put out a flame.","text":"Carbon dioxide smothers fire."},
@@ -28,5 +28,9 @@
 {"id":"bouquet","name":"Dyed bouquet","hint":"Water the garden with something colourful.","text":"Flowers take the colour of the dye in their soil."},
 {"id":"brick","name":"Potter","hint":"Bake the sticky powder.","text":"Clay fired at 900 °C becomes brick."},
 {"id":"concrete","name":"Set hard","hint":"A grey powder that sets when wet.","text":"Cement and water harden into concrete."},
-{"id":"mud","name":"Mud","hint":"Too much of a good thing for the soil.","text":"Dirt that soaks up a lot of water turns to mud and sticks."}
+{"id":"mud","name":"Mud","hint":"Too much of a good thing for the soil.","text":"Dirt that soaks up a lot of water turns to mud and sticks."},
+{"id":"still","name":"Still","hint":"Hold something cold over boiling water.","text":"Steam that touches a cold ceiling drips back down as pure water."},
+{"id":"snowfall","name":"First snow","hint":"Make rain on a freezing day.","text":"Clouds below 0 °C drop snow instead of rain."},
+{"id":"spall","name":"Fire-setting","hint":"Old miners broke rock with a fire and a bucket.","text":"Hot stone cracks into gravel when water hits it."},
+{"id":"watergas","name":"Water gas","hint":"Blow steam over glowing charcoal.","text":"Very hot charcoal pulls the oxygen out of steam and leaves hydrogen."}
 ]

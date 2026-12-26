@@ -16,6 +16,7 @@ pub enum Kind { Empty, Wall, Solid, Powder, Liquid, Gas, Fire }
 pub struct Phase { pub t: f32, pub to: u8, pub latent: f32 }
 
 pub struct Mat {
+    pub id: &'static str,
     pub kind: Kind, pub density: f32, pub cond: f32, pub cap: f32, pub slide: f32,
     pub flow: i32, pub visc: f32, pub temp: f32, pub color: [u8; 3], pub vary: i32,
     pub clear: bool, pub absorb: bool, pub hot: Option<Phase>, pub cold: Option<Phase>,

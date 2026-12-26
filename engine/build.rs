@@ -36,7 +36,7 @@ fn main() {
             format!("Some(Phase{{t:{:?},to:{},latent:{:?}}})", num(&p["t"], 0.), mat(&p["to"]), num(&p["latent"], 0.))
         };
         let c = |i: usize| m["color"][i].as_i64().unwrap();
-        writeln!(o, "Mat{{kind:Kind::{kind},density:{:?},cond:{:?},cap:{:?},slide:{:?},flow:{},visc:{:?},temp:{:?},color:[{},{},{}],vary:{},clear:{},absorb:{},hot:{},cold:{},ignite:{:?},burn_temp:{:?},burn_rate:{:?},flame:{:?},smoky:{:?},ash:{},charred:{},corrode:{:?},corrode_to:{},sticky:{},sound:{}}},",
+        writeln!(o, "Mat{{id:{},kind:Kind::{kind},density:{:?},cond:{:?},cap:{:?},slide:{:?},flow:{},visc:{:?},temp:{:?},color:[{},{},{}],vary:{},clear:{},absorb:{},hot:{},cold:{},ignite:{:?},burn_temp:{:?},burn_rate:{:?},flame:{:?},smoky:{:?},ash:{},charred:{},corrode:{:?},corrode_to:{},sticky:{},sound:{}}},", m["id"],
             num(&m["density"], 0.), num(&m["cond"], 0.), num(&m["cap"], 1.), num(&m["slide"], 1.),
             num(&m["flow"], 0.) as i32, num(&m["visc"], 0.), num(&m["temp"], 20.), c(0), c(1), c(2),
             num(&m["vary"], 0.) as i32, m["clear"] == true, m["absorb"] == true,
