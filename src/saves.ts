@@ -1,10 +1,12 @@
 import { engine, MATERIALS } from "./engine";
 
 // Save file: "SNDB", version (u16), header length (u32), JSON header, then the
-// gzipped cells. The header lists material names in order, so saves still open
-// after an update adds, removes or reorders materials.
+// gzipped cells, followed by creatures and flying debris. The header lists
+// material names in order, so saves still open after an update adds, removes or
+// reorders materials.
 const MAGIC = 0x42444e53;
-const VERSION = 1;
+/** 2 added creatures and debris. */
+const VERSION = 2;
 interface Header { w: number; h: number; materials: string[]; gravity: number; ambient: number; open: boolean }
 export type World = Pick<Header, "gravity" | "ambient" | "open">;
 
@@ -14,7 +16,11 @@ const pipe = async (data: BlobPart, via: GenericTransformStream) =>
 export async function pack(world: World): Promise<Uint8Array> {
   const header: Header = { w: engine.width, h: engine.height, materials: MATERIALS.map((m) => m.id), ...world };
   const head = new TextEncoder().encode(JSON.stringify(header));
-  const body = await pipe(engine.cells().slice(), new CompressionStream("gzip"));
+  const extras = engine.extras().slice(), cells = engine.cells();
+  const all = new Uint8Array(cells.length + extras.length);
+  all.set(cells);
+  all.set(extras, cells.length);
+  const body = await pipe(all, new CompressionStream("gzip"));
   const out = new Uint8Array(10 + head.length + body.length), v = new DataView(out.buffer);
   v.setUint32(0, MAGIC, true);
   v.setUint16(4, VERSION, true);
@@ -32,15 +38,15 @@ export async function unpack(file: Uint8Array): Promise<World> {
   const head = JSON.parse(new TextDecoder().decode(file.subarray(10, 10 + n))) as Header;
   const size = (head.w + 2) * (head.h + 2) * 16;
   if (!(head.w >= 16 && head.h >= 16 && head.w <= 4096 && head.h <= 4096)) throw new Error("That save is damaged.");
-  const cells = await pipe(file.slice(10 + n), new DecompressionStream("gzip"));
-  if (cells.length !== size) throw new Error("That save is damaged.");
+  const cells = await pipe(file.slice(10 + n), new DecompressionStream("gzip")).catch(() => { throw new Error("That save is damaged."); });
+  if (cells.length < size) throw new Error("That save is damaged.");
   const map = head.materials.map((id) => Math.max(0, MATERIALS.findIndex((m) => m.id === id)));
   for (let i = 4; i < size; i += 16) cells[i] = map[cells[i]!] ?? 0;
   engine.create(head.w, head.h, head.open);
-  engine.cells().set(cells);
+  engine.cells().set(cells.subarray(0, size));
   engine.setGravity(head.gravity);
   engine.setAmbient(head.ambient);
-  engine.restored();
+  engine.restored(cells.subarray(size), map);
   return head;
 }
 
@@ -67,7 +73,7 @@ export const slots = {
 
 /** Recent states, for rewind and undo. Older ones drop out when memory runs short. */
 export class History {
-  private list: { cells: Uint8Array; mark: boolean; tick: number }[] = [];
+  private list: { cells: Uint8Array; extras: Uint8Array; mark: boolean; tick: number }[] = [];
   private limit = 192 * 1024 * 1024;
   /** Ticks between automatic snapshots, so the budget covers about ten seconds. */
   get interval() { return Math.max(10, Math.ceil(600 / (this.limit / engine.cells().length))); }
@@ -79,13 +85,13 @@ export class History {
     const old = (this.list.length + 1) * size > this.limit || this.list.length > 90 ? this.list.shift() : undefined;
     const cells = old?.cells ?? new Uint8Array(size);
     cells.set(engine.cells());
-    this.list.push({ cells, mark, tick: this.tick });
+    this.list.push({ cells, extras: engine.extras().slice(), mark, tick: this.tick });
   }
   back(): boolean {
     const s = this.list.pop();
     if (!s || s.cells.length !== engine.cells().length) return false;
     engine.cells().set(s.cells);
-    engine.restored();
+    engine.restored(s.extras);
     this.tick = s.tick;
     return true;
   }

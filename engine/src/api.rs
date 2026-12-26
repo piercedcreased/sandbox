@@ -39,7 +39,22 @@ export! {
         world().tool(id as u8, x0, y0, x1, y1, r, square != 0, power)
     }
     /// Loudness totals, by kind of sound, since the last call to `quiet`.
+    fn sounds_len() -> u32 { SOUNDS as u32 }
     fn sounds_ptr() -> *const f32 { world().sounds.as_ptr() }
     fn quiet() { world().sounds = [0.; SOUNDS] }
+    /// Put a creature here. Returns 0 when there is no room.
+    fn spawn(kind: u32, x: f32, y: f32) -> u32 { world().spawn(kind as u8, x, y) as u32 }
+    fn population() -> u32 { world().population() as u32 }
+    /// Recent blasts as x, y and size. `calm` clears the list.
+    fn booms_ptr() -> *const f32 { world().booms.as_ptr() as *const f32 }
+    fn booms_len() -> u32 { world().booms.len() as u32 }
+    fn calm() { world().booms.clear() }
+    /// Creatures and debris: pack them, then read `extras_len` bytes.
+    fn pack_extras() -> *const u8 { let w = world(); w.pack_extras(); w.extras.as_ptr() }
+    fn extras_len() -> u32 { world().extras.len() as u32 }
+    /// Make room for `n` bytes, to be filled before `unpack_extras`.
+    fn extras_room(n: u32) -> *mut u8 { let w = world(); w.extras = vec![0; n as usize]; w.extras.as_mut_ptr() }
+    fn renamed_ptr() -> *mut u8 { world().renamed.as_mut_ptr() }
+    fn unpack_extras() { world().unpack_extras() }
     fn awake_chunks() -> u32 { world().awake.iter().filter(|a| **a > 0).count() as u32 }
 }

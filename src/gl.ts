@@ -51,6 +51,8 @@ const FINAL = `#version 300 es
 precision highp float;
 uniform sampler2D color, data, light, blur, air;
 uniform vec2 size; uniform float time, bloom, lamp, grain, viewMix; uniform int look, view; uniform vec4 back;
+// Shockwaves: middle, how far each has come, and its strength.
+uniform vec4 waves[4];
 in vec2 uv; out vec4 o;
 ivec2 lim; 
 vec4 C(ivec2 c){ return texelFetch(color,clamp(c,ivec2(0),lim),0); }
@@ -75,7 +77,12 @@ void main(){
     if(any(lessThan(u,vec2(0)))||any(greaterThan(u,vec2(1)))){ o=vec4(0,0,0,1); return; }
     vig = 1.-.35*dot(q*.75,q*.75)*.6;
   }
-  vec2 g = u*size; ivec2 c = ivec2(g); vec2 f = fract(g);
+  vec2 g = u*size; float crest = 0.;
+  for(int i=0;i<4;i++) if(waves[i].w>0.){
+    vec2 q = g-waves[i].xy; float n = length(q), s = (n-waves[i].z)/(3.+waves[i].z*.07), p = exp(-s*s)*waves[i].w;
+    g -= q/max(n,1.)*p*3.; crest += p;
+  }
+  g = clamp(g,vec2(0),size-.01); ivec2 c = ivec2(g); vec2 f = fract(g);
   vec4 a = C(c), d = D(c); int k = K(a);
   vec3 rgb = a.rgb; float glow = d.a;
   vec4 up = C(c-ivec2(0,1)), dn = C(c+ivec2(0,1)), lf = C(c-ivec2(1,0)), rt = C(c+ivec2(1,0));
@@ -92,7 +99,8 @@ void main(){
     if(solidish) rgb = mix(paper*mix(vec3(1),a.rgb*1.25,.55), vec3(.13,.13,.17), .38*min(hatch,1.));
     if(k==4) rgb = mix(paper,vec3(.45),.28);
     if(k==5||glow>.4) rgb = mix(rgb, vec3(.86,.22,.1), .8);
-    if(edge) rgb = vec3(.1,.1,.14);
+    // Too small for outlines, so creatures are washed in instead.
+    if(k==7) rgb = mix(paper*mix(vec3(1),a.rgb*1.15,.85),vec3(.1,.1,.14),.12); else if(edge) rgb = vec3(.1,.1,.14);
   } else if(look==4){
     vec3 blue = own ? back.rgb : vec3(.045,.2,.45);
     float line = max(step(fract(g.x/16.),.06),step(fract(g.y/16.),.06));
@@ -101,7 +109,7 @@ void main(){
     if(solidish) rgb = mix(blue,vec3(.35,.6,.9),.12+.3*dot(a.rgb,vec3(.33)));
     if(k==2) rgb += .07*step(.5,fract(g.y*.25+.25*sin(g.x*.3)));
     if(k==4) rgb = mix(rgb,vec3(.6,.8,1.),.2);
-    if(edge) rgb = vec3(.86,.94,1.);
+    if(k==7) rgb = mix(blue,vec3(.9,.96,1.),.45+.55*dot(a.rgb,vec3(.33))); else if(edge) rgb = vec3(.86,.94,1.);
     if(k==5||glow>.4) rgb = vec3(1.,.8,.45);
   } else {
     vec3 L = texture(light, (g/4.)/vec2(textureSize(light,0))).rgb;
@@ -159,6 +167,7 @@ void main(){
     rgb *= 1.+.12*vec3(sin(gl_FragCoord.x*2.094),sin(gl_FragCoord.x*2.094+2.09),sin(gl_FragCoord.x*2.094+4.19));
     rgb *= vig*1.15;
   }
+  rgb += crest*.09*(1.-rgb);
   o = vec4(rgb,1);
 }`;
 
@@ -256,6 +265,9 @@ export class Renderer {
     for (const k in nums) gl.uniform1f(this.at(p, k), nums[k]!);
   }
 
+  /** x, y, radius and strength of each shockwave on screen. */
+  waves = new Float32Array(16);
+
   frame(o: ViewOptions, time: number, all: boolean) {
     const gl = this.gl, w = engine.width, h = engine.height;
     const fresh = this.fit(w, h);
@@ -294,6 +306,7 @@ export class Renderer {
       { time, bloom: o.bloom, lamp: o.light, grain: o.grain, viewMix: o.viewMix });
     gl.uniform1i(this.at(this.final, "look"), o.look);
     gl.uniform1i(this.at(this.final, "view"), o.view);
+    gl.uniform4fv(this.at(this.final, "waves"), this.waves);
     const sky = parseInt(o.sky.slice(1), 16) || 0;
     gl.uniform4f(this.at(this.final, "back"), (sky >> 16) / 255, (sky >> 8 & 255) / 255, (sky & 255) / 255, o.sky ? 1 : 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);

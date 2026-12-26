@@ -32,6 +32,17 @@ impl World {
                 self.data[o..o + 4].copy_from_slice(&[(t >> 8) as u8, t as u8, if c.mat == WATER || c.mat == ICE { (c.ph as i16 + 128) as u8 } else { 0 }, glow]);
             }}
         }}
+        // Debris in flight goes on top. Its chunks are awake, so it is wiped
+        // again next time.
+        for f in &self.flying {
+            let (x, y) = (f.x as usize, f.y as usize);
+            if self.awake[y / CHUNK * self.cw + x / CHUNK] == 0 && !all { continue; }
+            if !matches!(MATS[self.cells[y * self.w + x].mat as usize].kind, Kind::Empty | Kind::Gas | Kind::Fire) { continue; }
+            let o = ((y - 1) * iw + x - 1) * 4;
+            let (rgb, kind, glow) = shade(&f.cell);
+            self.color[o..o + 4].copy_from_slice(&[rgb[0], rgb[1], rgb[2], kind]);
+            self.data[o + 3] = glow;
+        }
         (top != usize::MAX).then_some((top, bottom))
     }
 }
@@ -41,6 +52,13 @@ fn shade(c: &Cell) -> ([u8; 3], u8, u8) {
     let kind = match m.kind {
         Kind::Empty => 0, Kind::Powder => 1, Kind::Liquid => 2, Kind::Solid | Kind::Wall => 3, Kind::Gas => 4, Kind::Fire => 5,
     };
+    if c.mat == BODY {
+        // Bodies carry their own colours, and fireflies their own light.
+        let dead = c.flags & LOOSE != 0;
+        let mut p = c.dye.map(|v| v as f32 + (c.var as f32 - 128.) / if dead { 12. } else { 40. });
+        if c.t > 480. { mix(&mut p, blackbody(c.t).map(|v| v * 255.), 0.6); }
+        return (p.map(|v| v.clamp(0., 255.) as u8), if dead { 1 } else { 7 } * 32, if dead { 0 } else { c.vel });
+    }
     let loose = c.flags & LOOSE != 0;
     let kind = if m.clear { 6 } else if loose { 1 } else { kind };
     if m.kind == Kind::Empty { return (m.color, 0, 0); }
@@ -52,7 +70,7 @@ fn shade(c: &Cell) -> ([u8; 3], u8, u8) {
         mix(&mut p, [150., 186., 206.], c.salt as f32 / 255. * 0.35);
     }
     let strength = c.dye.iter().copied().max().unwrap() as f32 / 255.;
-    if strength > 0. && c.mat != GRASS {
+    if strength > 0. && c.mat != GRASS && c.mat != FIRE {
         let ink = c.dye.map(|d| 250. - d as f32 * 0.86);
         mix(&mut p, ink, (strength * 1.5).min(0.92) * if m.kind == Kind::Powder { 0.7 } else { 1. });
     }
@@ -65,7 +83,8 @@ fn shade(c: &Cell) -> ([u8; 3], u8, u8) {
     if m.kind == Kind::Fire {
         let k = (c.life as f32 / 34.).min(1.);
         p = [255., 90. + 130. * k, 20. + 90. * k * k];
-        if c.salt > 30 { p = [255., 205., 40.]; }
+        if c.dye != [0; 3] { p = c.dye.map(|v| v as f32 * (0.35 + 0.65 * (c.life as f32 / 20.).min(1.))); }
+        else if c.salt > 30 { p = [255., 205., 40.]; }
         glow = 0.55 + 0.45 * k;
     } else if c.t > 480. {
         let b = blackbody(c.t);

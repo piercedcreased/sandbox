@@ -2,6 +2,7 @@
 // each frame, by kind of sound. Most kinds are one steady recording that never
 // stops and only swells and fades. A few are single hits.
 import boil from "./audio/boil.ogg";
+import boom from "./audio/boom.ogg";
 import chime from "./audio/chime.ogg";
 import fire from "./audio/fire.ogg";
 import gravel from "./audio/gravel.ogg";
@@ -35,6 +36,7 @@ const VOICES: Voice[] = [
   { name: "lava", file: lava, gain: 0.7, full: 12 },
   { name: "rain", file: rain, gain: 0.9, full: 8 },
   { name: "whoosh", file: whoosh, gain: 0.45, full: 10, hit: true },
+  { name: "boom", file: boom, gain: 0.75, full: 90, hit: true },
 ];
 const CHIME = 0.45;
 

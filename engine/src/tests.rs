@@ -676,3 +676,454 @@ fn fair_clouds_stay_and_rain_clouds_rain() {
     let (_, _, wet) = sky(0, 120);
     assert!(wet > 5, "a rain cloud should rain, got {wet}");
 }
+
+// ------------------------------------------------- creatures and explosions
+
+use crate::creatures::{ANT, BOMB, BUTTERFLY, COW, FIREFLY, HUMAN, ROCKET};
+
+/// Save what the world looks like, blown up `zoom` times.
+fn snap(w: &mut World, name: &str, zoom: usize) {
+    w.draw(true);
+    let (iw, ih) = (w.w - 2, w.h - 2);
+    let mut out = format!("P6 {} {} 255\n", iw * zoom, ih * zoom).into_bytes();
+    for y in 0..ih * zoom { for x in 0..iw * zoom { let o = (y / zoom * iw + x / zoom) * 4; out.extend(&w.color[o..o + 3]); } }
+    std::fs::write(format!("{}/{name}.ppm", std::env::var("OUT").unwrap_or("/tmp".into())), out).unwrap();
+}
+
+/// Writes pictures of creatures and blasts for a person to look at.
+#[test]
+#[ignore = "makes pictures: cargo test --release -- --ignored creature_picture"]
+fn creature_picture() {
+    let mut w = World::new(240, 70, false);
+    fill(&mut w, 0, 60, 240, 70, DIRT);
+    for c in &mut w.cells { if c.mat == DIRT { c.wet = 120; } }
+    fill(&mut w, 100, 58, 190, 60, GRASS);
+    fill(&mut w, 200, 40, 201, 60, STEM); fill(&mut w, 199, 38, 202, 40, FLOWER);
+    for k in 0..7 { w.spawn(HUMAN, 10. + k as f32 * 13., 45.); }
+    for k in 0..3 { w.spawn(COW, 115. + k as f32 * 28., 45.); }
+    for k in 0..5 { w.spawn(BUTTERFLY, 190. + k as f32 * 9., 25.); }
+    for k in 0..4 { w.spawn(FIREFLY, 100. + k as f32 * 12., 25.); }
+    for k in 0..4 { w.spawn(ANT, 205. + k as f32 * 8., 57.); }
+    w.spawn(BOMB, 225., 40.); w.spawn(ROCKET, 235., 40.);
+    for k in 0..6 { run(&mut w, [30, 8, 8, 60, 200, 600][k]); snap(&mut w, &format!("life{k}"), 5); println!("{} alive", w.population()); }
+}
+
+#[test]
+#[ignore = "makes pictures"]
+fn blast_picture() {
+    let mut w = World::new(320, 180, false);
+    fill(&mut w, 0, 150, 320, 180, STONE);
+    fill(&mut w, 0, 144, 320, 150, DIRT);
+    fill(&mut w, 60, 60, 66, 144, BRICK); fill(&mut w, 110, 60, 116, 144, BRICK); fill(&mut w, 54, 54, 122, 60, BRICK);
+    fill(&mut w, 80, 134, 92, 144, TNT);
+    fill(&mut w, 230, 120, 290, 144, SAND); fill(&mut w, 245, 130, 275, 142, GUNPOWDER);
+    for x in 0..82 { fill(&mut w, 172 - x, 143, 173 - x, 144, FUSE); }
+    w.spawn(HUMAN, 190., 130.); w.spawn(COW, 30., 130.);
+    for i in 0..w.cells.len() { if w.cells[i].mat == FUSE { w.cells[i + 8].t = 400.; break; } }
+    for k in 0..10 { run(&mut w, [60, 12, 6, 12, 20, 40, 60, 100, 200, 400][k]); snap(&mut w, &format!("blast{k}"), 3); println!("{} flying {} pieces", w.flying.len(), w.pieces.len()); }
+}
+
+/// Counts every bit of matter, on the grid or in the air.
+fn matter(w: &World) -> usize {
+    w.cells.iter().map(|c| c.mat).chain(w.flying.iter().map(|f| f.cell.mat)).filter(|&t| !matches!(MATS[t as usize].kind, Kind::Empty | Kind::Fire | Kind::Gas | Kind::Wall) && t != BODY).count()
+}
+
+#[test]
+fn blasts_move_matter_and_do_not_delete_it() {
+    for inside in [SAND, WATER, STONE, WOOD, IRON, GLASS, BRICK, DIRT, OIL] {
+        let mut w = World::new(200, 140, false);
+        fill(&mut w, 0, 100, 200, 140, inside);
+        let before = matter(&w);
+        w.blast(110 * w.w + 100, 35.);
+        w.step();
+        assert!(w.flying.len() > 20, "{inside} threw {}", w.flying.len());
+        for _ in 0..2500 { w.step(); }
+        assert!(w.flying.is_empty(), "{} still in the air", w.flying.len());
+        let after = matter(&w) + count(&w, STEAM) + count(&w, CLOUD);
+        // Oil burns away; everything else must still be there.
+        if !matches!(inside, OIL | WOOD) { assert_eq!(after, before, "{}", MATS[inside as usize].id); }
+        assert!(found(&w, F_BOOM));
+    }
+}
+
+#[test]
+fn blast_strength_follows_the_material() {
+    let hole = |mat: u8| {
+        let mut w = World::new(200, 200, false);
+        fill(&mut w, 0, 0, 200, 200, mat);
+        fill(&mut w, 96, 96, 104, 104, EMPTY);
+        w.blast(100 * w.w + 100, 40.);
+        run(&mut w, 1);
+        40000 - 64 - count(&w, mat)
+    };
+    let (glass, brick, stone, concrete, iron) = (hole(GLASS), hole(BRICK), hole(STONE), hole(CONCRETE), hole(IRON));
+    println!("glass {glass} brick {brick} stone {stone} concrete {concrete} iron {iron}");
+    assert!(glass > brick && brick > stone && stone > concrete && concrete > iron && iron > 0);
+    let mut w = World::new(60, 60, false);
+    fill(&mut w, 20, 20, 40, 40, WALL);
+    fill(&mut w, 22, 22, 38, 38, EMPTY);
+    w.blast(30 * w.w + 30, 60.);
+    run(&mut w, 50);
+    assert_eq!(count(&w, WALL), 400 - 256 + 62 * 4 - 4, "walls never break");
+}
+
+#[test]
+fn tnt_needs_a_flame_and_goes_off_in_a_chain() {
+    let mut w = World::new(200, 100, false);
+    fill(&mut w, 0, 90, 200, 100, STONE);
+    for k in 0..6 { fill(&mut w, 10 + k * 16, 84, 16 + k * 16, 90, TNT); }
+    run(&mut w, 600);
+    assert_eq!(count(&w, TNT), 216, "TNT must wait for a flame");
+    fill(&mut w, 8, 84, 10, 90, FIRE);
+    let mut bangs = vec![];
+    for k in 0..400 { w.step(); if !w.booms.is_empty() { bangs.push(k); w.booms.clear(); } }
+    assert_eq!(count(&w, TNT), 0);
+    assert!(bangs.len() >= 4, "blasts should follow each other: {bangs:?}");
+}
+
+#[test]
+fn gunpowder_flashes_in_the_open_and_bursts_when_shut_in() {
+    let bang = |shut: bool, wet: u8| {
+        let mut w = World::new(120, 80, false);
+        fill(&mut w, 40, 40, 80, 80, BRICK);
+        fill(&mut w, 44, if shut { 44 } else { 40 }, 76, 76, EMPTY);
+        fill(&mut w, 44, 60, 76, 76, GUNPOWDER);
+        for c in &mut w.cells { if c.mat == GUNPOWDER { c.wet = wet; } }
+        let i = 62 * w.w + 60;
+        w.cells[i].t = 800.;
+        run(&mut w, 300);
+        (w.cells.iter().filter(|c| c.mat == BRICK && c.flags & LOOSE == 0).count(), count(&w, GUNPOWDER), found(&w, F_CONFINED), found(&w, F_FLASH))
+    };
+    let (open, shut, damp) = (bang(false, 0), bang(true, 0), bang(true, 200));
+    println!("open {open:?} shut {shut:?} damp {damp:?}");
+    assert!(open.0 > 440 && open.1 == 0 && !open.2 && open.3);
+    assert!(shut.0 < 400 && shut.2);
+    assert!(damp.1 > 400 && !damp.2);
+}
+
+#[test]
+fn nitroglycerin_hates_falling_and_fuses_burn_under_water() {
+    let drop = |y: usize| {
+        let mut w = World::new(80, 120, false);
+        fill(&mut w, 0, 110, 80, 120, IRON);
+        fill(&mut w, 35, y, 45, y + 5, NITRO);
+        run(&mut w, 400);
+        count(&w, NITRO)
+    };
+    assert_eq!(drop(104), 50, "poured gently it is safe");
+    assert_eq!(drop(30), 0, "dropped, it goes off");
+    let mut w = World::new(120, 40, false);
+    fill(&mut w, 0, 20, 120, 40, WATER);
+    fill(&mut w, 5, 39, 105, 40, FUSE);
+    fill(&mut w, 105, 36, 109, 40, TNT);
+    w.cells[40 * w.w + 6].t = 400.;
+    run(&mut w, 300);
+    assert!(count(&w, FUSE) > 20, "a fuse takes its time");
+    run(&mut w, 900);
+    assert_eq!((count(&w, FUSE), count(&w, TNT)), (0, 0));
+}
+
+#[test]
+fn cut_off_pieces_fall_whole() {
+    let mut w = World::new(160, 160, false);
+    fill(&mut w, 0, 150, 160, 160, STONE);
+    fill(&mut w, 78, 80, 82, 150, WOOD);
+    fill(&mut w, 60, 70, 100, 80, CONCRETE);
+    w.blast(120 * w.w + 80, 14.);
+    run(&mut w, 8);
+    assert_eq!(w.pieces.len(), 1);
+    assert!(count(&w, STONE) > 1500);
+    // Saving in mid-fall must not leave it hanging.
+    w.pack_extras();
+    w.unpack_extras();
+    assert_eq!(w.pieces.len(), 1);
+    run(&mut w, 400);
+    assert!(w.pieces.is_empty());
+    assert_eq!(count(&w, CONCRETE), 400, "it should land in one piece");
+    let rows: Vec<usize> = (0..160).filter(|&y| (0..160).any(|x| at(&w, x, y).mat == CONCRETE)).collect();
+    assert!(rows.len() == 10 && rows[0] > 75, "{rows:?}");
+    assert!(w.cells.iter().all(|c| c.mat == WATER || c.flags & FALLING == 0));
+    // A blast beside something that still stands leaves it standing.
+    let mut w = World::new(160, 160, false);
+    fill(&mut w, 0, 150, 160, 160, STONE);
+    fill(&mut w, 60, 100, 100, 150, IRON);
+    w.blast(140 * w.w + 40, 20.);
+    run(&mut w, 100);
+    assert_eq!(at(&w, 80, 100).mat, IRON);
+}
+
+#[test]
+fn nothing_hangs_in_the_air_after_a_blast() {
+    for seed in 1..8u32 {
+        let mut w = World::new(200, 160, false);
+        w.rng = seed * 104729;
+        fill(&mut w, 0, 140, 200, 160, STONE);
+        fill(&mut w, 60, 50, 66, 140, BRICK); fill(&mut w, 110, 50, 116, 140, WOOD); fill(&mut w, 50, 44, 126, 50, CONCRETE); fill(&mut w, 60, 90, 116, 94, IRON);
+        fill(&mut w, 80, 130, 80 + (seed as usize % 12) + 1, 140, TNT);
+        w.cells[139 * w.w + 82].t = 600.;
+        run(&mut w, 900);
+        for _ in 0..60 { if w.cells.iter().any(|c| c.flags & BURNING != 0) || !w.pieces.is_empty() { run(&mut w, 300); } }
+        assert!(w.pieces.is_empty() && w.flying.is_empty());
+        let mut reached = vec![false; w.cells.len()];
+        let mut todo: Vec<usize> = (0..200).map(|x| 160 * w.w + x + 1).collect();
+        while let Some(i) = todo.pop() {
+            if reached[i] || matches!(MATS[w.cells[i].mat as usize].kind, Kind::Empty | Kind::Gas | Kind::Fire | Kind::Wall) { continue; }
+            reached[i] = true;
+            for dy in [-1, 0, 1] { for dx in [-1, 0, 1] { todo.push((i as isize + dy * w.w as isize + dx) as usize); } }
+        }
+        let hanging: Vec<_> = (0..w.cells.len()).filter(|&i| !reached[i] && MATS[w.cells[i].mat as usize].kind == Kind::Solid).map(|i| (i % w.w, i / w.w, w.cells[i].mat)).collect();
+        assert!(hanging.is_empty(), "seed {seed}: {} hang, such as {:?}", hanging.len(), hanging[0]);
+    }
+}
+
+/// A level field with one creature on it.
+fn field(kind: u8) -> (World, usize) {
+    let mut w = World::new(200, 100, false);
+    fill(&mut w, 0, 90, 200, 100, DIRT);
+    let id = w.spawn(kind, 100., 70.);
+    assert!(id > 0);
+    (w, id - 1)
+}
+fn bodies(w: &World) -> usize { w.cells.iter().filter(|c| c.mat == BODY && c.flags & LOOSE == 0).count() }
+
+#[test]
+fn creatures_live_and_leave_nothing_behind() {
+    for kind in [HUMAN, COW, ANT, BUTTERFLY, FIREFLY] {
+        let (mut w, id) = field(kind);
+        let mut most = 0;
+        let start = w.creatures[id].x;
+        let mut far = 0;
+        for _ in 0..12000 { w.step(); most = most.max(bodies(&w)); far = far.max((w.creatures[id].x - start).abs()); }
+        assert_eq!(w.creatures[id].kind, kind, "kind {kind} should be fine by itself, hp {}", w.creatures[id].hp);
+        assert!(w.creatures[id].hp > 95.);
+        assert!(most < 190 && far > 3, "kind {kind}: {most} cells, went {far}");
+        assert_eq!(count(&w, DIRT) + (w.creatures[id].carry.mat == DIRT) as usize, 2000, "kind {kind} changed the ground");
+        w.remove(id);
+        assert_eq!(count(&w, BODY), 0, "kind {kind} left bits behind");
+    }
+}
+
+#[test]
+fn creatures_stand_every_way_round() {
+    for g in 0..5 { for kind in 1..=ROCKET {
+        let mut w = World::new(80, 80, false);
+        w.gravity = g;
+        let id = w.spawn(kind, 40., 40.) - 1;
+        run(&mut w, 40);
+        for turn in 0..5 { w.gravity = (g + turn) % 5; run(&mut w, 60); }
+        w.remove(id);
+        assert!(w.cells.iter().all(|c| c.mat != BODY || c.flags & LOOSE != 0), "gravity {g} kind {kind}");
+    }}
+    // At the very edges and corners, with and without walls.
+    for open in [false, true] { for kind in 1..=ROCKET { for (x, y) in [(0., 0.), (79., 0.), (0., 79.), (79., 79.), (40., 0.), (40., 79.)] {
+        let mut w = World::new(80, 80, open);
+        w.spawn(kind, x, y);
+        run(&mut w, 300);
+    }}}
+}
+
+#[test]
+fn people_swim_drown_burn_and_fall() {
+    // Afloat in deep water with the head out.
+    let mut w = World::new(120, 100, false);
+    fill(&mut w, 0, 40, 120, 100, WATER);
+    let id = w.spawn(HUMAN, 60., 30.) - 1;
+    run(&mut w, 4000);
+    assert_eq!(count(&w, WATER), 7200, "swimming must not make or destroy water");
+    assert!(w.creatures[id].kind == HUMAN && w.creatures[id].hp > 90., "{:?}", w.creatures[id]);
+    let y = w.creatures[id].y;
+    assert!((38..60).contains(&y), "feet at {y}, the surface is at 41");
+    // Held under a lid.
+    let mut w = World::new(120, 100, false);
+    fill(&mut w, 0, 0, 120, 100, WATER);
+    let id = w.spawn(HUMAN, 60., 60.) - 1;
+    run(&mut w, 1200);
+    assert_eq!(w.creatures[id].kind, 0, "nobody breathes water");
+    // Lava, acid and heights.
+    let fate = |f: &dyn Fn(&mut World)| { let mut w = World::new(120, 200, false); fill(&mut w, 0, 190, 120, 200, STONE); f(&mut w); let id = w.spawn(HUMAN, 60., 178.) - 1; run(&mut w, 900); w.creatures[id].kind == 0 };
+    assert!(!fate(&|_| {}));
+    assert!(fate(&|w| fill(w, 0, 180, 120, 190, LAVA)));
+    assert!(fate(&|w| { fill(w, 0, 175, 120, 190, WATER); for c in &mut w.cells { if c.mat == WATER { c.ph = -120; } } }));
+    let fall = |high: f32| { let mut w = World::new(60, 260, false); let id = w.spawn(HUMAN, 30., 259. - high) - 1; run(&mut w, 400); (w.creatures[id].kind, w.creatures[id].hp) };
+    println!("falls: 20 {:?} 60 {:?} 100 {:?} 240 {:?}", fall(20.), fall(60.), fall(100.), fall(240.));
+    assert!(fall(20.).1 > 99. && fall(60.).0 == HUMAN && fall(60.).1 < 99. && fall(240.).0 == 0);
+}
+
+#[test]
+fn people_climb_out_of_sand_and_flee_fire() {
+    let (mut w, id) = field(HUMAN);
+    run(&mut w, 60);
+    fill(&mut w, 70, 10, 130, 60, SAND);
+    let sand = count(&w, SAND);
+    run(&mut w, 3000);
+    assert!(w.creatures[id].kind == HUMAN && w.creatures[id].hp > 50., "{:?}", w.creatures[id]);
+    assert_eq!(count(&w, SAND), sand, "digging must not make or destroy sand");
+    let (mut w, id) = field(HUMAN);
+    run(&mut w, 30);
+    let x = w.creatures[id].x;
+    for _ in 0..200 { w.paint(x as f32 + 14., 85., x as f32 + 14., 85., 4., false, false, 0.5, Cell { mat: FIRE, t: 900., ..AIR }); w.step(); }
+    assert!(w.creatures[id].kind == HUMAN && w.creatures[id].x < x - 20, "ran from {x} to {}", w.creatures[id].x);
+}
+
+#[test]
+fn cows_graze_butterflies_pollinate_ants_dig_people_snack() {
+    let mut w = World::new(200, 80, false);
+    fill(&mut w, 0, 60, 200, 80, DIRT);
+    for c in &mut w.cells { if c.mat == DIRT { c.wet = 120; } }
+    fill(&mut w, 0, 57, 200, 60, GRASS);
+    for x in [60, 110] { w.spawn(COW, x as f32, 45.); }
+    run(&mut w, 9000);
+    assert!(found(&w, F_GRAZING) && count(&w, GRASS) > 150, "{} grass left", count(&w, GRASS));
+    let mut w = garden(DIRT, 160, [0; 3], SEED, 12, 6000);
+    for k in 0..5 { w.spawn(BUTTERFLY, 40. + 20. * k as f32, 50.); }
+    run(&mut w, 15000);
+    assert!(found(&w, F_POLLEN));
+    let mut w = World::new(120, 100, false);
+    fill(&mut w, 0, 40, 120, 100, DIRT);
+    for k in 0..12 { w.spawn(ANT, 10. + 8. * k as f32, 38.); }
+    run(&mut w, 15000);
+    let holes = (0..120 * 45).filter(|i| at(&w, i % 120, 55 + i / 120).mat == EMPTY).count();
+    snap(&mut w, "ants", 6);
+    let carried = w.creatures.iter().filter(|c| c.kind != 0 && c.carry.mat == DIRT).count();
+    // A dead ant turns into a little soil.
+    let extra = count(&w, DIRT) + carried - 7200;
+    assert!(extra <= 4 * (12 - w.population()), "{extra} grains from nowhere");
+    println!("{holes} deep tunnel cells, {} ants", w.population());
+    assert!(found(&w, F_ANTS) && holes > 60 && w.population() >= 8);
+    let (mut w, _) = field(HUMAN);
+    for x in (60..140).step_by(12) { fill(&mut w, x, 88, x + 1, 89, FRUIT); }
+    run(&mut w, 3000);
+    assert!(found(&w, F_SNACK));
+}
+
+#[test]
+fn undo_brings_creatures_and_debris_back() {
+    let (mut w, id) = field(HUMAN);
+    w.spawn(COW, 40., 70.);
+    w.blast(92 * w.w + 180, 15.);
+    run(&mut w, 5);
+    let (cells, flying) = (w.cells.clone(), w.flying.len());
+    assert!(flying > 0);
+    w.pack_extras();
+    let bytes = w.extras.clone();
+    run(&mut w, 500);
+    let mut n = World::new(200, 100, false);
+    n.cells = cells.clone();
+    n.extras = bytes.clone();
+    n.unpack_extras();
+    assert_eq!((n.population(), n.flying.len(), n.creatures[id].kind), (2, flying, HUMAN));
+    n.step();
+    assert!(n.cells.iter().all(|c| c.mat != BODY || c.flags & LOOSE == 0), "nobody should fall apart");
+    // Damaged or missing data is ignored, and bodies without an owner crumble.
+    for cut in [0, 3, 10, bytes.len() / 2, bytes.len() - 1] { n.extras = bytes[..cut].to_vec(); n.unpack_extras(); n.step(); }
+    n.extras = vec![255; 4000];
+    n.unpack_extras();
+    n.cells = cells;
+    n.wake_all();
+    run(&mut n, 3);
+    assert_eq!(n.population(), 0);
+    assert!(n.cells.iter().all(|c| c.mat != BODY || c.flags & LOOSE != 0));
+    // And a new canvas size keeps everybody.
+    let r = w.resized(300, 160);
+    assert_eq!(r.population(), w.population());
+    let mut r = r;
+    run(&mut r, 5);
+    assert_eq!(r.population(), w.population());
+}
+
+#[test]
+#[ignore = "timing, run with --release -- --ignored --nocapture"]
+fn busy_speed() {
+    let time = |w: &mut World, n: usize| { let t = std::time::Instant::now(); let mut worst = 0f64; for _ in 0..n { let s = std::time::Instant::now(); w.step(); worst = worst.max(s.elapsed().as_secs_f64()); } (t.elapsed().as_secs_f64() * 1000. / n as f64, worst * 1000.) };
+    let mut w = World::new(640, 360, false);
+    fill(&mut w, 0, 300, 640, 360, DIRT);
+    println!("empty field {:?} ms (mean, worst)", time(&mut w, 300));
+    for k in 0..60 { w.spawn(HUMAN + (k % 2) as u8, 10. + k as f32 * 10., 280.); }
+    println!("60 people and cows {:?}", time(&mut w, 300));
+    for k in 0..300 { w.spawn(ANT + (k % 3) as u8, 5. + k as f32 * 2., 250.); }
+    println!("and {} in all {:?}", w.population(), time(&mut w, 300));
+    let mut w = World::new(640, 360, false);
+    fill(&mut w, 0, 200, 640, 360, STONE);
+    fill(&mut w, 200, 200, 440, 260, TNT);
+    w.cells[230 * w.w + 210].t = 500.;
+    println!("14400 cells of TNT {:?}", time(&mut w, 300));
+    let mut w = World::new(640, 360, false);
+    fill(&mut w, 100, 100, 540, 300, GUNPOWDER);
+    w.cells[200 * w.w + 300].t = 500.;
+    println!("88000 cells of gunpowder {:?}", time(&mut w, 300));
+}
+
+#[test]
+fn a_crowd_and_a_barrage_never_crash() {
+    for seed in 1..5u32 {
+        let mut w = World::new(200, 120, seed & 1 == 0);
+        w.rng = seed * 7919;
+        fill(&mut w, 0, 90, 200, 120, [DIRT, STONE, WATER, SAND][seed as usize - 1]);
+        for k in 0..2500 {
+            if k % 9 == 0 { let (a, b, c) = (w.unit() * 200., w.unit() * 120., w.unit()); w.spawn(1 + (c * 7.) as u8, a, b); }
+            if k % 70 == 0 { let (a, b) = (w.unit() * 200., w.unit() * 120.); let mat = [TNT, NITRO, GUNPOWDER, LAVA, STONE, WATER, FIRE][k / 70 % 7]; w.paint(a, b, a, b, 8., false, k % 140 == 0, 1., Cell { mat, t: MATS[mat as usize].temp, ..AIR }); }
+            if k % 400 == 0 { w.gravity = (k / 400 % 5) as u8; }
+            if k % 333 == 0 { let i = 60 * w.w + 100; w.blast(i, 30.); }
+            w.step();
+            if k % 100 == 0 { w.draw(false); w.pack_extras(); w.unpack_extras(); }
+        }
+        assert!(w.cells.iter().all(|c| c.t.is_finite()));
+    }
+}
+
+#[test]
+fn ponds_freeze_in_the_cold_and_thaw_in_the_warm() {
+    let mut w = World::new(60, 40, false);
+    fill(&mut w, 10, 30, 50, 40, WATER);
+    w.ambient = -15.;
+    run(&mut w, 9000);
+    assert!(count(&w, ICE) > 380, "{} ice", count(&w, ICE));
+    w.ambient = 20.;
+    w.wake_all();
+    run(&mut w, 9000);
+    assert_eq!((count(&w, ICE), count(&w, WATER)), (0, 400));
+    // Brine needs it colder.
+    let mut w = World::new(60, 40, false);
+    fill(&mut w, 0, 30, 60, 40, WATER);
+    for c in &mut w.cells { if c.mat == WATER { c.salt = 255; } }
+    w.ambient = -10.;
+    run(&mut w, 6000);
+    assert_eq!(count(&w, ICE), 0);
+    // Snow melts to water, of which only a touch freezes again on the way.
+    let mut w = World::new(60, 40, false);
+    fill(&mut w, 0, 36, 60, 40, SNOW);
+    for _ in 0..4000 { w.step(); assert!(count(&w, ICE) < 20); }
+    assert_eq!((count(&w, ICE), count(&w, SNOW)), (0, 0));
+}
+
+#[test]
+fn wood_chars_in_lava_and_charcoal_heaps_burn_through() {
+    let mut w = World::new(60, 60, false);
+    fill(&mut w, 0, 20, 60, 60, LAVA);
+    fill(&mut w, 25, 40, 35, 50, WOOD);
+    run(&mut w, 1500);
+    assert!(count(&w, WOOD) < 10, "{} wood left in lava", count(&w, WOOD));
+    let mut w = World::new(100, 60, false);
+    fill(&mut w, 30, 40, 70, 60, CHARCOAL);
+    for _ in 0..200 { w.paint(50., 38., 50., 38., 8., false, false, 0.5, Cell { mat: FIRE, t: 950., ..AIR }); w.step(); }
+    let glowing = |w: &World| w.cells.iter().filter(|c| c.mat == CHARCOAL && c.flags & BURNING != 0).count();
+    let mut most = 0;
+    for _ in 0..20 { run(&mut w, 1000); most = most.max(glowing(&w)); }
+    assert!(most > 250, "{most} glowing at once");
+    assert!(count(&w, CHARCOAL) < 250, "{} left", count(&w, CHARCOAL));
+}
+
+#[test]
+fn heavy_liquids_sink_through_still_water() {
+    for (mat, t) in [(NITRO, 20.), (WATER, 20.)] {
+        let under = if mat == WATER { OIL } else { WATER };
+        let mut w = World::new(40, 60, false);
+        fill(&mut w, 0, 20, 40, 60, under);
+        run(&mut w, 300);
+        w.paint(20., 30., 20., 30., 3., false, false, 1., Cell { mat, t, ..AIR });
+        let n = count(&w, mat);
+        run(&mut w, 700);
+        let low = (0..40 * 60).filter(|k| k / 40 >= 55 && at(&w, k % 40, k / 40).mat == mat).count();
+        assert_eq!((count(&w, mat), low), (n, n), "{}", MATS[mat as usize].id);
+    }
+}
