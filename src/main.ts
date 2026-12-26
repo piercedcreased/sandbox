@@ -19,6 +19,8 @@ const SIZES: [string, number, number][] = [["Small", 320, 180], ["Medium", 640, 
 const defaults = {
   brush: "sand", size: 6, square: false, over: false, loose: false, sound: true, volume: 0.6, dye: "#d0308c", speed: 1,
   look: 0, view: 0, viewMix: 0.85, bloom: 0.6, light: 1, grain: 1, calm: matchMedia("(prefers-reduced-motion: reduce)").matches,
+  /** Background colour, or empty for the one that belongs to each look. */
+  sky: "",
   gravity: 0, ambient: 20, open: false, background: false, outline: true, found: [] as string[], seen: "",
 };
 const S = { ...defaults };
@@ -414,6 +416,10 @@ function buildOptions() {
     c.onchange = () => { S[key] = c.checked; keep(); on(); };
     return el("label", { className: "field check" }, label, c);
   };
+  const sky = el("input", { type: "color", value: S.sky || "#0e1218" });
+  const plain = el("button", { textContent: "Reset", disabled: !S.sky });
+  sky.oninput = () => { S.sky = sky.value; plain.disabled = false; keep(); };
+  plain.onclick = () => { S.sky = ""; sky.value = "#0e1218"; plain.disabled = true; keep(); };
   const w = engine.width, h = engine.height;
   const preset = SIZES.findIndex((s) => s[1] === w && s[2] === h);
   const number = (v: number) => el("input", { type: "number", value: String(v), min: "64", max: "2560" });
@@ -431,6 +437,7 @@ function buildOptions() {
     field("Gravity", select(["Down", "Left", "Up", "Right", "None"], S.gravity, (i) => { S.gravity = i; engine.setGravity(i); })),
     field("Air temperature, °C", ambient),
     el("h3", {}, "Picture"),
+    field("Background color", sky, plain),
     field("Bloom", slider("bloom", 2)),
     field("Light from fire and lava", slider("light", 2)),
     field("Grain", slider("grain", 2)),

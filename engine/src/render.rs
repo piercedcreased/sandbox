@@ -10,7 +10,7 @@ impl World {
     /// Write colours for every awake chunk. Returns the first and last changed
     /// rows, or None when nothing moved.
     ///
-    /// `color` is RGB plus the kind of cell. `data` is temperature (two bytes),
+    /// `color` is RGB plus the kind of cell times 32, and how thin smoke is. `data` is temperature (two bytes),
     /// acidity, and how strongly the cell glows.
     /// Acidity is 0 for anything that isn't water.
     pub fn draw(&mut self, all: bool) -> Option<(usize, usize)> {
@@ -60,6 +60,8 @@ fn shade(c: &Cell) -> ([u8; 3], u8, u8) {
     if c.mat == FRUIT && c.flags & LOOSE == 0 { mix(&mut p, [112., 158., 54.], 1. - (c.ph.max(0) as f32 / 90.).min(1.)); }
     if c.wet > 0 { let k = 1. - (c.wet as f32 / 90.).min(1.) * 0.34; p = p.map(|v| v * k); }
     let mut glow = 0.;
+    // Smoke fades out as it ages. The renderer blends it into the background.
+    let thin = if c.mat == SMOKE { (c.life as u32 * 31 / 130).min(31) as u8 } else { 0 };
     if m.kind == Kind::Fire {
         let k = (c.life as f32 / 34.).min(1.);
         p = [255., 90. + 130. * k, 20. + 90. * k * k];
@@ -71,11 +73,10 @@ fn shade(c: &Cell) -> ([u8; 3], u8, u8) {
         mix(&mut p, [b[0] * 255., b[1] * 255., b[2] * 255.], k);
         glow = k * 0.95;
     }
-    if c.mat == SMOKE { let k = c.life as f32 / 130.; mix(&mut p, [14., 17., 22.], k); }
     if c.mat == CLOUD { mix(&mut p, [126., 136., 156.], c.life as f32 / 200. * 0.8); }
     if c.mat == MUSHROOM && c.flags & LIVE != 0 { glow = f32::max(glow, 0.4); }
     if c.flags & BURNING != 0 { glow = f32::max(glow, 0.5); }
-    (p.map(|v| v.clamp(0., 255.) as u8), kind * 32, (glow * 255.) as u8)
+    (p.map(|v| v.clamp(0., 255.) as u8), kind * 32 + thin, (glow * 255.) as u8)
 }
 
 fn mix(p: &mut [f32; 3], to: [f32; 3], k: f32) { for i in 0..3 { p[i] += (to[i] - p[i]) * k; } }

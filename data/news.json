@@ -1,4 +1,9 @@
 [
+{"version":"0.5.1","title":"Pick your background color","items":[
+ "Options now has a Background color picker, under Picture. It works with every look, and Reset brings the original back.",
+ "Smoke fades smoothly into whatever background you pick.",
+ "The CRT look no longer shows wide dark bands on some window sizes."
+]},
 {"version":"0.5.0","title":"Real sounds and a rain tool","items":[
  "Real recorded sounds replace the old ones: soft sand, pebbles, tumbling rocks, wood, leaves and snow.",
  "Water, rain, lava, fire, boiling and sizzling can be heard now, and burning hydrogen goes whoosh.",

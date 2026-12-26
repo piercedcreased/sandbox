@@ -50,7 +50,7 @@ void main(){
 const FINAL = `#version 300 es
 precision highp float;
 uniform sampler2D color, data, light, blur, air;
-uniform vec2 size; uniform float time, bloom, lamp, grain, viewMix; uniform int look, view;
+uniform vec2 size; uniform float time, bloom, lamp, grain, viewMix; uniform int look, view; uniform vec4 back;
 in vec2 uv; out vec4 o;
 ivec2 lim; 
 vec4 C(ivec2 c){ return texelFetch(color,clamp(c,ivec2(0),lim),0); }
@@ -80,10 +80,11 @@ void main(){
   vec3 rgb = a.rgb; float glow = d.a;
   vec4 up = C(c-ivec2(0,1)), dn = C(c+ivec2(0,1)), lf = C(c-ivec2(1,0)), rt = C(c+ivec2(1,0));
   int ku=K(up), kd=K(dn), kl=K(lf), kr=K(rt);
-  bool solidish = !open(k);
-  if(look==5){ rgb = k==0 ? vec3(.055,.067,.086) : rgb; }
+  bool solidish = !open(k), own = back.a>0.;
+  float thin = k==4 ? mod(floor(a.a*255.+.5),32.)/31. : 0.;
+  if(look==5){ vec3 sky = own ? back.rgb : vec3(.055,.067,.086); rgb = k==0 ? sky : mix(rgb,sky,thin); }
   else if(look==3){
-    vec3 paper = vec3(.93,.905,.85) - .035*hash(floor(g*2.)*.37);
+    vec3 paper = (own ? back.rgb : vec3(.93,.905,.85)) - .035*hash(floor(g*2.)*.37);
     float l = dot(rgb,vec3(.3,.59,.11));
     bool edge = solidish && (open(ku)||open(kd)||open(kl)||open(kr));
     float hatch = step(.55, fract((g.x+g.y)*.25)) * step(l,.55) + step(.6, fract((g.x-g.y)*.25)) * step(l,.3);
@@ -93,7 +94,7 @@ void main(){
     if(k==5||glow>.4) rgb = mix(rgb, vec3(.86,.22,.1), .8);
     if(edge) rgb = vec3(.1,.1,.14);
   } else if(look==4){
-    vec3 blue = vec3(.045,.2,.45);
+    vec3 blue = own ? back.rgb : vec3(.045,.2,.45);
     float line = max(step(fract(g.x/16.),.06),step(fract(g.y/16.),.06));
     rgb = blue + .05*line;
     bool edge = solidish && (K(up)!=k||K(dn)!=k||K(lf)!=k||K(rt)!=k||distance(a.rgb,rt.rgb)>.32||distance(a.rgb,dn.rgb)>.32);
@@ -107,11 +108,12 @@ void main(){
     L = L/(1.+1.6*max(L.r,max(L.g,L.b)));
     float day = look==1 ? .3 : .94;
     vec3 sky = mix(vec3(.052,.066,.088),vec3(.085,.088,.1),u.y)*(look==1?.55:1.);
+    if(own) sky = back.rgb;
     if(k==0){ rgb = sky; }
     else if(k==4){
       float n = 0.; vec3 s = vec3(0);
-      for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){ vec4 q=C(c+ivec2(x,y)); if(K(q)==4){ n+=1.; s+=q.rgb; } }
-      rgb = mix(sky, s/n, .16+.62*n/9.);
+      for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){ vec4 q=C(c+ivec2(x,y)); if(K(q)==4){ float m=1.-mod(floor(q.a*255.+.5),32.)/31.; n+=m; s+=q.rgb*m; } }
+      rgb = mix(sky, s/max(n,.01), .16+.62*n/9.);
     } else {
       rgb = mix(rgb, (up.a==a.a&&dn.a==a.a&&lf.a==a.a&&rt.a==a.a) ? (up.rgb+dn.rgb+lf.rgb+rt.rgb)*.25 : rgb, k==2?.7:.0);
       if(k==1) rgb *= 1.+grain*(hash(vec2(c))-.5)*.14;
@@ -132,6 +134,8 @@ void main(){
     vec3 B = texture(blur, (g/4.)/vec2(textureSize(blur,0))).rgb; B = B/(1.+2.5*max(B.r,max(B.g,B.b)));
     rgb += B*bloom*(look==1?.9:.45);
     rgb = rgb/(1.+max(rgb-.82,0.)*.55);
+    // A chosen background shows exactly as picked, plus any light on it.
+    if(k==0&&own) rgb = min(sky + L*lamp*(look==1?.62:.34) + B*bloom*(look==1?.9:.45), 1.);
   }
   if(view>0){
     vec3 v = vec3(.09);
@@ -149,15 +153,16 @@ void main(){
     rgb = mix(rgb,v,viewMix);
   }
   if(look==2){
-    float px = max(1.,size.y/360.);
-    rgb *= .8+.3*sin((f.y+float(c.y)/px)*6.283);
+    // Scanlines at least 3.5 screen pixels apart, or they blur into wide bands.
+    float apart = ceil(3.5*fwidth(uv.y)*size.y);
+    rgb *= .8+.3*sin(g.y/apart*6.283);
     rgb *= 1.+.12*vec3(sin(gl_FragCoord.x*2.094),sin(gl_FragCoord.x*2.094+2.09),sin(gl_FragCoord.x*2.094+4.19));
     rgb *= vig*1.15;
   }
   o = vec4(rgb,1);
 }`;
 
-export interface ViewOptions { look: number; view: number; viewMix: number; bloom: number; light: number; grain: number; calm: boolean }
+export interface ViewOptions { look: number; view: number; viewMix: number; bloom: number; light: number; grain: number; calm: boolean; sky: string }
 
 export class Renderer {
   private gl: WebGL2RenderingContext;
@@ -289,6 +294,8 @@ export class Renderer {
       { time, bloom: o.bloom, lamp: o.light, grain: o.grain, viewMix: o.viewMix });
     gl.uniform1i(this.at(this.final, "look"), o.look);
     gl.uniform1i(this.at(this.final, "view"), o.view);
+    const sky = parseInt(o.sky.slice(1), 16) || 0;
+    gl.uniform4f(this.at(this.final, "back"), (sky >> 16) / 255, (sky >> 8 & 255) / 255, (sky & 255) / 255, o.sky ? 1 : 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 }
