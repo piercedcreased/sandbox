@@ -103,14 +103,16 @@ function fit() {
 
 const cellPx = () => canvas.clientWidth / engine.width;
 /**
- * The brush outline is part of the system cursor itself, so it can never trail
- * behind the pointer. Browsers allow cursors up to 128px; a larger outline is
- * drawn on the page instead, and only while the pointer rests.
+ * Up to a point the brush outline is part of the system cursor itself, so it
+ * can't trail behind the pointer. Cursors have a size limit, so a larger
+ * outline is drawn on the page and replaces the cursor: always exactly one.
  */
-const CURSOR_LIMIT = 128;
-let cursorKey = "", rest = 0;
+const CURSOR_LIMIT = 96;
+const fitsCursor = (d: number) => (d + 4) * (devicePixelRatio || 1) <= CURSOR_LIMIT;
+let cursorKey = "";
 function drawCursor(d: number) {
-  const dpr = devicePixelRatio || 1, whole = S.outline && d + 4 <= CURSOR_LIMIT;
+  const dpr = devicePixelRatio || 1, whole = S.outline && fitsCursor(d);
+  if (S.outline && !whole) { cursorKey = ""; canvas.style.cursor = "none"; return; }
   const key = [whole ? Math.round(d) : 0, S.square, dpr].join();
   if (key === cursorKey) return;
   cursorKey = key;
@@ -135,14 +137,13 @@ function drawCursor(d: number) {
 function placeRing() {
   const d = Math.max(4, S.size * 2 * cellPx());
   drawCursor(d);
-  clearTimeout(rest);
-  ring.style.opacity = "0";
-  if (!pointer.inside || !S.outline || d + 4 <= CURSOR_LIMIT) return;
-  rest = window.setTimeout(() => {
-    const box = canvas.getBoundingClientRect(), stage = $("stage").getBoundingClientRect();
-    ring.style.cssText = `width:${d}px;height:${d}px;border-radius:${S.square ? 0 : 50}%;opacity:1;` +
-      `transform:translate(${box.left - stage.left + pointer.x * cellPx() - d / 2}px,${box.top - stage.top + pointer.y * cellPx() - d / 2}px)`;
-  }, 120);
+  const show = pointer.inside && S.outline && !fitsCursor(d);
+  ring.style.opacity = show ? "1" : "0";
+  if (!show) return;
+  const box = canvas.getBoundingClientRect(), stage = $("stage").getBoundingClientRect();
+  ring.style.width = ring.style.height = `${d}px`;
+  ring.style.borderRadius = S.square ? "0" : "50%";
+  ring.style.transform = `translate(${box.left - stage.left + pointer.x * cellPx() - d / 2}px,${box.top - stage.top + pointer.y * cellPx() - d / 2}px)`;
 }
 
 function track(e: PointerEvent) {
