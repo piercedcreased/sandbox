@@ -1,5 +1,6 @@
 const { app, BrowserWindow, ipcMain, Menu, shell } = require("electron");
 const { autoUpdater } = require("electron-updater");
+const fs = require("node:fs");
 const path = require("node:path");
 
 // Must match appId in electron-builder.json. Windows ties the taskbar pin to
@@ -67,6 +68,11 @@ function report(next) {
 function watchForUpdates() {
   ipcMain.on("status", (e) => e.sender.send("update", status));
   ipcMain.on("restart", () => { restarting = true; win?.close(); });
+  // A short log beside the saves, so a failed update can be explained.
+  const file = path.join(app.getPath("userData"), "update.log");
+  fs.writeFileSync(file, "");
+  const log = (level) => (m) => fs.appendFile(file, `${new Date().toISOString()} ${level} ${m?.stack ?? m}\n`, () => {});
+  autoUpdater.logger = { info: log("info"), warn: log("warn"), error: log("error"), debug: () => {} };
   if (!app.isPackaged) return report({ state: "current" });
   // Downloads quietly, then installs when the game closes.
   autoUpdater.autoDownload = true;

@@ -31,7 +31,7 @@ if ((& $installed) -notlike "0.0.1*") { throw "Expected the old version" }
 $feed = Join-Path (Split-Path $exe) "resources\app-update.yml"
 $cache = (Get-Content $feed | Select-String "updaterCacheDirName").Line
 Set-Content $feed "provider: generic`nurl: http://127.0.0.1:8099`n$cache"
-$server = Start-Process python -ArgumentList "-m", "http.server", "8099", "--bind", "127.0.0.1", "--directory", "release" -PassThru -WindowStyle Hidden
+$server = Start-Process python -ArgumentList "-m", "http.server", "8099", "--bind", "127.0.0.1", "--directory", "release" -PassThru -NoNewWindow -RedirectStandardOutput update-test/server.log -RedirectStandardError update-test/server-err.log
 
 # A taskbar pin is a shortcut in this folder.
 $pins = "$env:APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"
@@ -60,6 +60,12 @@ try {
   Save-Screen "new-version"
   (Get-Window).CloseMainWindow() | Out-Null
   Write-Host "Updated 0.0.1 to $(& $installed) with the pin intact"
+} catch {
+  Save-Screen "failed"
+  throw
 } finally {
+  $log = Get-ChildItem "$env:APPDATA" -Recurse -Filter update.log -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($log) { Write-Host "--- $($log.FullName)"; Get-Content $log.FullName | Write-Host }
+  Write-Host "--- update server"; Get-Content update-test/server.log, update-test/server-err.log -ErrorAction SilentlyContinue | Write-Host
   Stop-Process -Id $server.Id -ErrorAction SilentlyContinue
 }
