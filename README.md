@@ -31,4 +31,4 @@ You need Node 22 and Rust with the `wasm32-unknown-unknown` target. Then `npm in
 
 Installed copies normally fetch only the game itself, which is under 1 MB. If you change anything in `app/`, the Electron version or `electron-builder.json`, also raise `shell` in `package.json`: that makes them run the full installer instead.
 
-To release, raise the version in `package.json`, describe the change in `CHANGELOG.md` and push to `main`. Before anything is published, the build installs an old copy on Windows and checks both kinds of update and the taskbar pin.
+To release, raise the version in `package.json`, describe the change in `CHANGELOG.md` and at the top of `data/news.json` (the What's new window), and push to `main`. Before anything is published, the build installs an old copy on Windows and checks both kinds of update and the taskbar pin.

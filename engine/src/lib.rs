@@ -3,6 +3,7 @@
 //! Movement is written against a "down" and a "side" step instead of x and y,
 //! so gravity can point anywhere and a 3D grid can reuse the same rules.
 mod api;
+mod plants;
 mod render;
 #[cfg(test)]
 mod tests;

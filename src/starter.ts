@@ -15,14 +15,20 @@ export function starterScene() {
   put("limestone", 120, 18, half, 18, 22);
   // A small garden between the cliff and the lake.
   put("dirt", -200, 54, -156, 54, 5, true);
-  put("seed", -200, 62, -156, 62, 1, true);
-  put("water", -196, 72, -160, 72, 3, true);
+  put("grass", -199, 61, -157, 61, 1, true);
+  for (const x of [-184, -176, -168, -160]) put("seed", x, 64, x, 64, 0.5, true);
+  put("water", -196, 76, -160, 76, 4, true);
   // Lava held on the cliff behind a wooden gate.
   put("stone", -half, 92, -half + 6, 150, 7, true);
   for (let i = 0; i < 4; i++) put("lava", -half + 18, 102, -254, 102, 10, true);
   put("wood", -226, 96, -226, 122, 5, true);
   // The lake.
   for (let i = 0; i < 4; i++) put("water", -112, 26, 84, 26, 11, true);
+  // A tree seed in damp soil, well away from the lava.
+  put("dirt", 104, 46, 138, 46, 5, true);
+  put("grass", 106, 52, 136, 52, 1, true);
+  for (const x of [113, 121, 129]) put("acorn", x, 56, x, 56, 0.5, true);
+  put("water", 108, 66, 134, 66, 4, true);
   // A cabin and an iron tank of acid on the right.
   put("wood", 150, 44, 150, 86, 3, true);
   put("wood", 214, 44, 214, 86, 3, true);

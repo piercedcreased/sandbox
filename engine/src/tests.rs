@@ -263,26 +263,113 @@ fn loose_stone_falls_and_fixed_stone_stays() {
     assert_eq!((at(&w, 15, 10).mat, count(&w, STONE)), (EMPTY, n));
 }
 
-#[test]
-fn seeds_need_damp_dirt_and_flowers_take_dye() {
-    let garden = |ground: u8, wet: u8, dye: [u8; 3]| {
-        let mut w = World::new(80, 60, false);
-        fill(&mut w, 0, 45, 80, 60, ground);
-        for c in &mut w.cells { if c.mat == ground { c.wet = wet; c.dye = dye; } }
-        for x in (4..80).step_by(8) { fill(&mut w, x, 40, x + 1, 41, SEED); }
-        run(&mut w, 8000);
-        w
-    };
-    let w = garden(DIRT, 60, [0; 3]);
-    assert!(count(&w, GRASS) > 80 && count(&w, FLOWER) > 2, "{} grass {} flowers", count(&w, GRASS), count(&w, FLOWER));
-    assert!(!found(&w, F_BOUQUET));
-    assert_eq!(count(&garden(DIRT, 0, [0; 3]), GRASS), 0);
-    assert_eq!(count(&garden(STONE, 0, [0; 3]), GRASS), 0);
-    assert!(found(&garden(DIRT, 60, [0, 90, 0]), F_BOUQUET));
+/// Damp ground with a row of seeds on it, left to grow.
+fn garden(ground: u8, wet: u8, dye: [u8; 3], seed: u8, gap: usize, ticks: usize) -> World {
+    let mut w = World::new(160, 110, false);
+    fill(&mut w, 0, 90, 160, 110, ground);
+    for c in &mut w.cells { if c.mat == ground { c.wet = wet; c.dye = dye; } }
+    for x in (gap / 2..160).step_by(gap) { fill(&mut w, x, 80, x + 1, 81, seed); }
+    run(&mut w, ticks);
+    w
 }
 
 #[test]
-fn grass_dies_without_soil_and_drinks_rain() {
+fn flower_seeds_need_damp_dirt_and_take_dye() {
+    let w = garden(DIRT, 60, [0; 3], SEED, 10, 6000);
+    assert!(count(&w, STEM) > 80 && count(&w, FLOWER) > 60 && count(&w, LEAF) > 20, "{} {} {}", count(&w, STEM), count(&w, FLOWER), count(&w, LEAF));
+    assert_eq!((count(&w, GRASS), count(&w, BUD)), (0, 0), "flower seeds make flowers, not grass");
+    assert!(found(&w, F_FLOWERS) && !found(&w, F_BOUQUET));
+    assert_eq!(count(&garden(DIRT, 0, [0; 3], SEED, 10, 3000), STEM), 0);
+    assert_eq!(count(&garden(STONE, 0, [0; 3], SEED, 10, 3000), STEM), 0);
+    assert!(found(&garden(DIRT, 60, [0, 90, 0], SEED, 10, 6000), F_BOUQUET));
+}
+
+#[test]
+fn a_heap_of_seeds_makes_a_few_good_plants() {
+    let mut w = garden(DIRT, 90, [0; 3], EMPTY, 10, 1);
+    fill(&mut w, 74, 82, 86, 90, SEED);
+    run(&mut w, 20000);
+    assert!(count(&w, SEED) < 5, "{} seeds left over", count(&w, SEED));
+    let stems = (0..160).filter(|&x| at(&w, x, 88).mat == STEM).count();
+    assert!((1..=6).contains(&stems), "{stems} stems");
+}
+
+#[test]
+fn trees_drink_stop_when_dry_and_drop_what_is_cut() {
+    let dry = garden(DIRT, 20, [0; 3], ACORN, 160, 9000);
+    let mut w = garden(DIRT, 200, [0; 3], ACORN, 160, 9000);
+    assert!(found(&w, F_TREE) && count(&w, WOOD) > 60 && count(&w, LEAF) > 120, "{} wood {} leaves", count(&w, WOOD), count(&w, LEAF));
+    assert!(count(&dry, WOOD) < count(&w, WOOD), "{} wood on dry soil", count(&dry, WOOD));
+    let water = |w: &World| w.cells.iter().filter(|c| c.mat == DIRT).map(|c| c.wet as u32).sum::<u32>();
+    assert!(water(&w) + 400 < 200 * 160 * 20, "a tree uses up water");
+    // Cut it down: every leaf comes off and lies on the ground.
+    for c in &mut w.cells { if c.mat == WOOD || c.mat == BUD { *c = AIR; } }
+    w.wake_all();
+    run(&mut w, 1500);
+    assert!(w.cells.iter().all(|c| c.mat != LEAF || c.flags & LOOSE != 0), "leaves can't hang in the air");
+    assert!((0..60).all(|y| (0..160).all(|x| at(&w, x, y).mat != LEAF)));
+}
+
+#[test]
+fn leaves_turn_in_the_cold_and_come_back() {
+    let mut w = garden(DIRT, 200, [0; 3], ACORN, 160, 9000);
+    let hanging = |w: &World| w.cells.iter().filter(|c| c.mat == LEAF && c.flags & LOOSE == 0).count();
+    let before = hanging(&w);
+    w.ambient = 0.;
+    for c in &mut w.cells { c.t = 0.; }
+    w.wake_all();
+    run(&mut w, 9000);
+    assert!(found(&w, F_AUTUMN) && hanging(&w) * 4 < before, "{} of {before} leaves still up", hanging(&w));
+    w.ambient = 20.;
+    for c in &mut w.cells { c.t = 20.; }
+    w.wake_all();
+    run(&mut w, 6000);
+    assert!(hanging(&w) * 2 > before, "{} of {before} leaves came back", hanging(&w));
+}
+
+#[test]
+fn apples_ripen_and_leaves_rot() {
+    let w = garden(DIRT, 200, [0; 3], ACORN, 40, 30000);
+    assert!(found(&w, F_APPLE));
+    let mut w = garden(DIRT, 100, [0; 3], LEAF, 3, 12000);
+    assert!(found(&w, F_COMPOST) && count(&w, LEAF) < 10, "{}", count(&w, LEAF));
+    // On stone they just lie there.
+    w = garden(STONE, 0, [0; 3], LEAF, 3, 3000);
+    assert_eq!(count(&w, LEAF), 53);
+}
+
+#[test]
+fn vines_climb_cacti_like_sand_mushrooms_like_shade() {
+    let mut w = garden(DIRT, 200, [0; 3], EMPTY, 10, 1);
+    fill(&mut w, 60, 20, 66, 90, STONE);
+    fill(&mut w, 50, 89, 51, 90, VINESEED);
+    run(&mut w, 12000);
+    assert!(found(&w, F_VINES), "{} vine", count(&w, VINE));
+    let top = (0..110).find(|&y| (0..160).any(|x| at(&w, x, y).mat == VINE)).unwrap();
+    assert!(top < 70, "vine reached row {top}");
+    let w = garden(SAND, 12, [0; 3], CACTUSSEED, 40, 9000);
+    assert!(found(&w, F_CACTUS) && count(&w, CACTUS) > 60, "{}", count(&w, CACTUS));
+    assert_eq!(count(&garden(DIRT, 60, [0; 3], CACTUSSEED, 40, 3000), CACTUS), 0);
+    assert_eq!(count(&garden(DIRT, 60, [0; 3], SPORE, 20, 3000), MUSHROOM), 0, "too bright");
+    let mut w = garden(DIRT, 60, [0; 3], SPORE, 20, 1);
+    fill(&mut w, 0, 40, 160, 42, WOOD);
+    run(&mut w, 6000);
+    assert!(found(&w, F_MUSHROOM) && count(&w, MUSHROOM) > 40, "{}", count(&w, MUSHROOM));
+}
+
+#[test]
+fn grass_spreads_trims_itself_and_drinks_rain() {
+    let mut w = World::new(80, 40, false);
+    fill(&mut w, 0, 30, 80, 40, DIRT);
+    for c in &mut w.cells { if c.mat == DIRT { c.wet = 100; } }
+    fill(&mut w, 38, 5, 42, 15, GRASS);
+    run(&mut w, 200);
+    assert!((38..42).all(|x| at(&w, x, 29).mat == GRASS), "grass dropped from above should land");
+    run(&mut w, 15000);
+    let tall = |w: &World, x: usize| (0..30).filter(|&y| at(w, x, y).mat == GRASS).count();
+    assert!((0..80).filter(|&x| tall(&w, x) > 0).count() > 60 && found(&w, F_GRASS));
+    assert!((0..80).all(|x| tall(&w, x) <= 6), "a lawn, not a hedge");
+    assert_eq!(count(&w, FLOWER), 0);
     let mut w = World::new(40, 40, false);
     fill(&mut w, 0, 30, 40, 40, DIRT);
     fill(&mut w, 0, 28, 40, 30, GRASS);
@@ -292,8 +379,34 @@ fn grass_dies_without_soil_and_drinks_rain() {
     for c in &mut w.cells { if c.mat == DIRT { *c = AIR; } }
     w.wake_all();
     run(&mut w, 600);
-    let base = (0..40).filter(|&x| at(&w, x, 39).mat == GRASS).count();
-    assert_eq!(count(&w, GRASS) , base, "floating grass should be gone");
+    assert!((0..39).all(|y| (0..40).all(|x| at(&w, x, y).mat != GRASS || at(&w, x, y + 1).mat != EMPTY)), "no floating grass");
+}
+
+/// Writes a picture of every kind of plant for a person to look at.
+#[test]
+#[ignore = "makes a picture: cargo test --release -- --ignored plant_picture"]
+fn plant_picture() {
+    let (iw, ih) = (640, 240);
+    let mut w = World::new(iw, ih, false);
+    w.rng = std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(77);
+    fill(&mut w, 0, 205, 520, 240, DIRT);
+    fill(&mut w, 520, 205, 640, 240, SAND);
+    for c in &mut w.cells { if c.mat == DIRT { c.wet = 200; } if c.mat == SAND { c.wet = 20; } }
+    for x in 0..40 { if x % 3 == 0 { fill(&mut w, x * 3, 203, x * 3 + 1, 205, SEED); } }
+    fill(&mut w, 30, 203, 34, 205, GRASS);
+    for x in [170, 215, 260] { fill(&mut w, x, 203, x + 1, 205, ACORN); }
+    fill(&mut w, 340, 110, 348, 205, STONE); fill(&mut w, 348, 110, 480, 116, STONE); fill(&mut w, 472, 116, 480, 150, STONE);
+    fill(&mut w, 325, 203, 327, 205, VINESEED); fill(&mut w, 352, 203, 353, 205, VINESEED);
+    for x in [390, 410, 430, 450] { fill(&mut w, x, 203, x + 1, 205, SPORE); }
+    for x in [545, 580, 615] { fill(&mut w, x, 203, x + 1, 205, CACTUSSEED); }
+    let dir = std::env::var("OUT").unwrap_or("/tmp".into());
+    for k in 1..=3 {
+        run(&mut w, [600, 1800, 9000][k - 1]);
+        w.draw(true);
+        let mut out = format!("P6 {iw} {ih} 255\n").into_bytes();
+        for p in w.color.chunks(4) { out.extend(&p[..3]); }
+        std::fs::write(format!("{dir}/plants{k}.ppm"), out).unwrap();
+    }
 }
 
 #[test]
@@ -340,10 +453,10 @@ fn seeds_wait_for_water() {
     fill(&mut w, 0, 30, 60, 40, DIRT);
     fill(&mut w, 20, 28, 40, 29, SEED);
     run(&mut w, 4000);
-    assert_eq!((count(&w, GRASS), count(&w, FLOWER)), (0, 0), "dry seeds must not sprout");
-    fill(&mut w, 20, 20, 40, 22, WATER);
-    run(&mut w, 4000);
-    assert!(count(&w, GRASS) > 10, "{} grass after watering", count(&w, GRASS));
+    assert_eq!((count(&w, STEM), count(&w, FLOWER)), (0, 0), "dry seeds must not sprout");
+    fill(&mut w, 20, 10, 40, 14, WATER);
+    run(&mut w, 6000);
+    assert!(count(&w, STEM) > 10, "{} stem after watering", count(&w, STEM));
 }
 
 #[test]

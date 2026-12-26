@@ -24,7 +24,7 @@
 {"id":"wetsand","name":"Sandcastle","hint":"Beaches work best near the water.","text":"Wet sand holds steep walls until it dries."},
 {"id":"colour","name":"New colour","hint":"Pour two dyes together.","text":"Dyes blend like paint."},
 {"id":"colourice","name":"Stained ice","hint":"Freeze something pretty.","text":"Dyed water keeps its colour when it freezes."},
-{"id":"grass","name":"Green fingers","hint":"Something small wants soil and water.","text":"Seeds on watered dirt grow into grass, and the grass spreads."},
+{"id":"grass","name":"Green fingers","hint":"Give a lawn some damp soil.","text":"Grass spreads over damp dirt by itself and grows back after a trim."},
 {"id":"bouquet","name":"Dyed bouquet","hint":"Water the garden with something colourful.","text":"Flowers take the colour of the dye in their soil."},
 {"id":"brick","name":"Potter","hint":"Bake the sticky powder.","text":"Clay fired at 900 °C becomes brick."},
 {"id":"concrete","name":"Set hard","hint":"A grey powder that sets when wet.","text":"Cement and water harden into concrete."},
@@ -32,5 +32,13 @@
 {"id":"still","name":"Still","hint":"Hold something cold over boiling water.","text":"Steam that touches a cold ceiling drips back down as pure water."},
 {"id":"snowfall","name":"First snow","hint":"Make rain on a freezing day.","text":"Clouds below 0 °C drop snow instead of rain."},
 {"id":"spall","name":"Fire-setting","hint":"Old miners broke rock with a fire and a bucket.","text":"Hot stone cracks into gravel when water hits it."},
-{"id":"watergas","name":"Water gas","hint":"Blow steam over glowing charcoal.","text":"Very hot charcoal pulls the oxygen out of steam and leaves hydrogen."}
+{"id":"watergas","name":"Water gas","hint":"Blow steam over glowing charcoal.","text":"Very hot charcoal pulls the oxygen out of steam and leaves hydrogen."},
+{"id":"flowers","name":"In bloom","hint":"Something small wants soil and water.","text":"Flower seeds in damp dirt grow a stem, then leaves, then a bloom."},
+{"id":"tree","name":"Tall order","hint":"One seed needs far more water than the others.","text":"A tree drinks from the soil the whole time it grows. Let the soil dry out and it waits for more."},
+{"id":"apple","name":"Windfall","hint":"Leave a full-grown tree alone for a few minutes.","text":"Apples ripen on trees and fall. On damp dirt, one can grow into another tree."},
+{"id":"vines","name":"Climber","hint":"One plant needs something to hold on to.","text":"Vines creep along until they meet a wall, climb it, and hang from the ceiling."},
+{"id":"cactus","name":"Desert garden","hint":"Not every plant wants dirt.","text":"Cacti grow in sand and need very little water."},
+{"id":"mushroom","name":"In the dark","hint":"Something grows best where the sun doesn't reach.","text":"Mushrooms come up in damp dirt under a roof or a tree. Some of them glow."},
+{"id":"autumn","name":"Autumn","hint":"Make it cold around a tree.","text":"Leaves turn brown and fall in the cold. They grow back when it warms up."},
+{"id":"compost","name":"Compost","hint":"Let fallen leaves lie on damp soil.","text":"Leaves rot on damp dirt and turn into more of it."}
 ]

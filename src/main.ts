@@ -4,6 +4,7 @@ import { History, pack, slots, unpack, type Slot } from "./saves";
 import { Sound } from "./sound";
 import { starterScene } from "./starter";
 import discoveries from "../data/discoveries.json";
+import news from "../data/news.json";
 import pkg from "../package.json";
 
 interface UpdateStatus { state: "checking" | "current" | "downloading" | "ready" | "offline"; version?: string; reason?: string }
@@ -18,10 +19,11 @@ const SIZES: [string, number, number][] = [["Small", 320, 180], ["Medium", 640, 
 const defaults = {
   brush: "sand", size: 6, square: false, over: false, loose: false, sound: true, volume: 0.6, dye: "#d0308c", speed: 1,
   look: 0, view: 0, viewMix: 0.85, bloom: 0.6, light: 1, grain: 1, calm: matchMedia("(prefers-reduced-motion: reduce)").matches,
-  gravity: 0, ambient: 20, open: false, background: false, outline: true, found: [] as string[],
+  gravity: 0, ambient: 20, open: false, background: false, outline: true, found: [] as string[], seen: "",
 };
 const S = { ...defaults };
-try { Object.assign(S, JSON.parse(localStorage.getItem("settings") ?? "{}")); } catch { /* first run, or storage is off */ }
+let firstRun = false;
+try { firstRun = !localStorage.getItem("settings"); Object.assign(S, JSON.parse(localStorage.getItem("settings") ?? "{}")); } catch { /* first run, or storage is off */ }
 if (!BRUSHES[S.brush]) S.brush = "sand";
 const keep = () => { try { localStorage.setItem("settings", JSON.stringify(S)); } catch { /* storage is off */ } };
 
@@ -258,9 +260,11 @@ function probe() {
   const c = pointer.inside ? engine.inspect(Math.floor(pointer.x), Math.floor(pointer.y)) : null;
   if (!c) { $("probe").textContent = BRUSHES[S.brush]!.about; return; }
   const parts = [MATERIALS[c.mat]!.name, `${Math.round(c.t)} °C`];
-  if (c.salt > 5) parts.push(`${Math.round(c.salt / 2.55)}% salt`);
-  if (c.ph < -5) parts.push(`acid ${Math.round(-c.ph / 1.27)}%`);
-  if (c.ph > 5) parts.push(`base ${Math.round(c.ph / 1.27)}%`);
+  // Plants keep other things in these fields.
+  const watery = ["water", "ice", "dirt", "sand", "clay"].includes(MATERIALS[c.mat]!.id);
+  if (watery && c.salt > 5) parts.push(`${Math.round(c.salt / 2.55)}% salt`);
+  if (watery && c.ph < -5) parts.push(`acid ${Math.round(-c.ph / 1.27)}%`);
+  if (watery && c.ph > 5) parts.push(`base ${Math.round(c.ph / 1.27)}%`);
   if (c.wet > 40) parts.push("wet");
   if (Math.max(...c.dye) > 20) parts.push("dyed");
   if (c.burning) parts.push("burning");
@@ -430,7 +434,7 @@ function buildOptions() {
     el("p", {}, "Space pauses, full stop steps once, hold R to rewind, Ctrl+Z undoes. The wheel or [ and ] change brush size. Right-click erases, middle-click picks a material, hold Shift for a straight line. L changes the look, E picks the eraser, F makes blocks loose, M turns sound on or off."),
     el("h3", {}, "Version"),
     el("p", { id: "version" }),
-    el("button", { id: "check" }),
+    el("div", { className: "row" }, el("button", { id: "check" }), el("button", { onclick: () => showNews(4) }, "What's new")),
   );
   drawUpdate();
 }
@@ -521,6 +525,28 @@ function buildScenes() {
   };
 }
 
+// ------------------------------------------------------------------ what's new
+
+/** Everything that changed since the version this player last saw. */
+function showNews(count: number) {
+  $("newslist").replaceChildren(...news.slice(0, count).map((n) => el("section", {}, el("h3", {}, n.title), el("small", {}, `Version ${n.version}`), el("ul", {}, ...n.items.map((i) => el("li", {}, i))))));
+  const box = $<HTMLDialogElement>("news");
+  if (!box.open) box.showModal();
+}
+
+function buildNews() {
+  const box = $<HTMLDialogElement>("news");
+  $("newsdone").onclick = () => box.close();
+  // Keys belong to the window while it is open, not to the game behind it.
+  box.addEventListener("keydown", (e) => e.stopPropagation());
+  box.addEventListener("click", (e) => { if (e.target === box) box.close(); });
+  if (S.seen === pkg.version) return;
+  const last = news.findIndex((n) => n.version === S.seen);
+  S.seen = pkg.version;
+  keep();
+  if (!firstRun && last !== 0) showNews(last < 0 ? 1 : Math.min(last, 4));
+}
+
 // ------------------------------------------------------------------ start
 
 async function start() {
@@ -542,6 +568,7 @@ async function start() {
   buildOptions();
   drawBook();
   pick(S.brush);
+  buildNews();
   new ResizeObserver(fit).observe($("stage"));
   document.addEventListener("visibilitychange", () => { if (document.hidden) { void autosave().catch(() => {}); sound.play(null); } last = performance.now(); });
   setInterval(() => void autosave().catch(() => {}), 15000);

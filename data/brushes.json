@@ -4,7 +4,7 @@
  {"name":"Powders","items":["sand","dirt","gravel","clay","snow","salt","cement","lye","charcoal","rust","quicklime","ash"]},
  {"name":"Liquids","items":["water","acid","dye","oil","lava"]},
  {"name":"Solids","items":["stone","wood","brick","concrete","iron","limestone","glass","ice","wall"]},
- {"name":"Plants","items":["seed","grass"]},
+ {"name":"Plants","items":["grass","seed","acorn","vineseed","cactusseed","spore","leaf","fruit"]},
  {"name":"Gases and fire","items":["fire","steam","cloud","smoke","co2","hydrogen"]}
 ],
 "special":{

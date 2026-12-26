@@ -1,4 +1,4 @@
-use crate::*;
+use crate::{plants::TIP, *};
 
 pub const CHUNK: usize = 32;
 /// Ticks a chunk stays awake after the last change in it.
@@ -11,9 +11,6 @@ const DRIFT: u8 = 2;
 pub const LOOSE: u8 = 4;
 /// Goes with LOOSE: turns back into a fixed block once it has landed.
 const SETTLE: u8 = 8;
-/// How damp dirt must be for plants.
-const DAMP: u8 = 15;
-
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Cell {
@@ -68,7 +65,7 @@ pub struct World {
 }
 
 #[inline(always)]
-fn m(id: u8) -> &'static Mat { &MATS[id as usize] }
+pub(crate) fn m(id: u8) -> &'static Mat { &MATS[id as usize] }
 
 /// The few numbers the heat pass needs, packed so they stay in cache. Sized to
 /// 256 so a byte index never needs a bounds check.
@@ -120,7 +117,7 @@ impl World {
     pub fn chance(&mut self, p: f32) -> bool { ((self.rand() >> 8) as f32) < p * 16777216. }
 
     #[inline(always)]
-    fn is_border(&self, i: usize) -> bool {
+    pub(crate) fn is_border(&self, i: usize) -> bool {
         let (x, y) = (i % self.w, i / self.w);
         x == 0 || y == 0 || x == self.w - 1 || y == self.h - 1
     }
@@ -144,11 +141,11 @@ impl World {
 
     pub fn fresh(&mut self, mat: u8, t: f32) -> Cell {
         let var = self.rand() as u8;
-        Cell { t, mat, var, stamp: self.tick as u8, life: match mat { FIRE => 20 + var % 24, GRASS => var % 6, _ => 0 }, ..AIR }
+        Cell { t, mat, var, stamp: self.tick as u8, life: if mat == FIRE { 20 + var % 24 } else { 0 }, ..AIR }
     }
 
     /// Turn a cell into another material, keeping its temperature, dye and grain.
-    fn become_mat(&mut self, i: usize, to: u8) {
+    pub(crate) fn become_mat(&mut self, i: usize, to: u8) {
         let var = self.rand() as u8;
         let c = &mut self.cells[i];
         c.mat = to;
@@ -162,13 +159,13 @@ impl World {
         self.wake(i);
     }
 
-    fn neighbours(&self) -> [isize; 4] {
+    pub(crate) fn neighbours(&self) -> [isize; 4] {
         let w = self.w as isize;
         [1, w, -1, -w]
     }
 
     /// An adjacent cell holding `mat`, starting from a random side.
-    fn beside(&mut self, i: usize, mat: u8) -> Option<usize> {
+    pub(crate) fn beside(&mut self, i: usize, mat: u8) -> Option<usize> {
         let r = self.rand() as usize;
         let n = self.neighbours();
         (0..4).map(|k| (i as isize + n[(k + r) & 3]) as usize).find(|&j| self.cells[j].mat == mat)
@@ -386,8 +383,11 @@ impl World {
                 self.wake(i);
                 if c.life > 130 { self.become_mat(i, EMPTY); return; }
             },
-            SEED | GRASS => if self.grow(i, c, down, side) { return; },
-            FLOWER => if self.wilt(i, down, side) { return; },
+            SEED | ACORN | VINESEED | CACTUSSEED | SPORE => if self.seed(i, c, down, side) { return; },
+            GRASS => if self.grass(i, c, down, side) { return; },
+            BUD => if self.bud(i, c, down, side) { return; },
+            LEAF | FLOWER | FRUIT | STEM | VINE | CACTUS | MUSHROOM => if self.hang(i, c, down, side) { return; },
+            WOOD if c.flags & TIP != 0 => self.releaf(i, c),
             SALT | LYE | ASH => if self.dissolve(i, c) { return; },
             _ => {}
         }
@@ -398,6 +398,7 @@ impl World {
         if self.gravity == 4 && !matches!(mt.kind, Kind::Fire | Kind::Gas) { return; }
         match mt.kind {
             Kind::Powder => self.move_powder(i, mt, down, side),
+            Kind::Solid if c.flags & LOOSE != 0 && matches!(c.mat, LEAF | FLOWER) => self.flutter(i, down, side),
             Kind::Solid if c.flags & LOOSE != 0 => self.move_powder(i, mt, down, side),
             Kind::Liquid => self.move_liquid(i, mt, down, side),
             Kind::Gas | Kind::Fire => self.move_gas(i, mt, down, side),
@@ -737,96 +738,6 @@ impl World {
         false
     }
 
-    /// Plants need something under them, straight or leaning.
-    fn wilt(&mut self, i: usize, down: isize, side: isize) -> bool {
-        let held = [down, down + side, down - side].into_iter().any(|d| {
-            let b = &self.cells[(i as isize + d) as usize];
-            b.mat == GRASS || (d == down && matches!(m(b.mat).kind, Kind::Powder | Kind::Solid | Kind::Wall) && b.mat != FLOWER)
-        });
-        if held { return false; }
-        self.wake(i);
-        if self.chance(0.2) { self.become_mat(i, EMPTY); return true; }
-        false
-    }
-
-    /// Seeds sprout on damp dirt. Grass climbs, flowers, and creeps sideways.
-    fn grow(&mut self, i: usize, c: Cell, down: isize, side: isize) -> bool {
-        if c.mat == GRASS && self.wilt(i, down, side) { return true; }
-        if c.t < 3. || c.t > 50. { return false; }
-        let (up, below) = ((i as isize - down) as usize, (i as isize + down) as usize);
-        let soil = self.cells[below];
-        // Nothing grows in salted earth.
-        let fertile = |b: &Cell| b.mat == DIRT && b.wet > DAMP && b.salt < 60;
-        if c.mat == SEED {
-            if !fertile(&soil) { return false; }
-            self.wake(i);
-            if !self.chance(0.012) { return false; }
-            self.sprout(i, below);
-            self.find(F_GRASS);
-            return true;
-        }
-        // Rain landing on a lawn runs down the blades into the soil.
-        if self.cells[up].mat == WATER {
-            let mut j = below;
-            for _ in 0..12 { if self.cells[j].mat == GRASS { j = (j as isize + down) as usize; } }
-            if self.cells[j].mat == DIRT && self.cells[j].wet < 160 {
-                let b = self.cells[up];
-                self.cells[j].wet += 90;
-                for k in 0..3 { self.cells[j].dye[k] = self.cells[j].dye[k].max(b.dye[k] / 2); }
-                self.wake(j);
-                self.become_mat(up, EMPTY);
-                return true;
-            }
-        }
-        if c.life > 0 {
-            // `life` is how much taller this blade can still get.
-            let lean = match self.rand() >> 8 & 7 { 0 => side, 1 => -side, _ => 0 };
-            let tip = (up as isize + lean) as usize;
-            if self.cells[tip].mat == EMPTY {
-                self.wake(i);
-                if self.chance(0.025) {
-                    let flower = c.life == 1 && self.chance(0.3);
-                    let mut n = self.fresh(if flower { FLOWER } else { GRASS }, c.t);
-                    n.life = c.life - 1;
-                    n.dye = c.dye;
-                    if flower {
-                        if c.dye.iter().any(|&d| d > 40) {
-                            n.dye = c.dye.map(|d| d.saturating_mul(2));
-                            self.find(F_BOUQUET);
-                        } else {
-                            n.dye = [[0, 150, 30], [0, 20, 200], [90, 110, 0], [0, 0, 0]][n.var as usize & 3];
-                        }
-                    }
-                    self.cells[tip] = n;
-                    self.cells[i].life = 0;
-                    self.wake(tip);
-                }
-            }
-        }
-        if fertile(&soil) {
-            let s = if self.rand() >> 9 & 1 == 0 { side } else { -side };
-            for d in [s, s - down, s + down] {
-                let (e, under) = ((i as isize + d) as usize, (i as isize + d + down) as usize);
-                if self.cells[e].mat == EMPTY && fertile(&self.cells[under]) {
-                    self.wake(i);
-                    if self.chance(0.002) { self.sprout(e, under); }
-                    break;
-                }
-            }
-        }
-        false
-    }
-
-    /// Start a blade of grass, using a little of the water in the soil.
-    fn sprout(&mut self, i: usize, soil: usize) {
-        self.cells[soil].wet = self.cells[soil].wet.saturating_sub(4);
-        let mut n = self.fresh(GRASS, self.cells[i].t);
-        n.life = 1 + n.var % 7;
-        n.dye = self.cells[soil].dye;
-        self.cells[i] = n;
-        self.wake(i);
-    }
-
     fn fire(&mut self, i: usize, c: Cell) -> bool {
         self.wake(i);
         let air = self.use_air(i, 0.004);
@@ -969,14 +880,18 @@ impl World {
             Kind::Gas | Kind::Fire => m(a.mat).density > m(b.mat).density,
             Kind::Liquid => Self::weight(a) > Self::weight(b) + 40.,
             Kind::Wall => self.open_edges && self.is_border(j),
-            // Falling powder flattens plants.
-            _ => (b.mat == GRASS || b.mat == FLOWER) && matches!(m(a.mat).kind, Kind::Powder | Kind::Solid) && a.mat != b.mat,
+            // Falling powder flattens plants. Fruit and seeds drop through leaves.
+            _ => a.mat != b.mat && match b.mat {
+                GRASS | FLOWER => matches!(m(a.mat).kind, Kind::Powder | Kind::Solid),
+                LEAF => matches!(a.mat, FRUIT | ACORN),
+                _ => false,
+            },
         }
     }
 
     /// Swap two cells, or drop the first out of the world at an open edge.
     #[inline(always)]
-    fn go(&mut self, i: usize, j: usize) -> bool {
+    pub(crate) fn go(&mut self, i: usize, j: usize) -> bool {
         self.wake(i);
         if self.cells[j].mat == WALL {
             self.cells[i] = AIR;
@@ -1161,7 +1076,7 @@ impl World {
 
     /// Push the liquid in this cell up to the surface to make room. Returns
     /// false when it is sealed in.
-    fn displace(&mut self, i: usize) -> bool {
+    pub(crate) fn displace(&mut self, i: usize) -> bool {
         let up = match self.gravity { 1 => 1, 2 => self.w as isize, 3 => -1, _ => -(self.w as isize) };
         let mut j = i;
         loop {

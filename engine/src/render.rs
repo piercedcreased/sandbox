@@ -1,4 +1,4 @@
-use crate::*;
+use crate::{plants::LIVE, *};
 
 /// Heat glow: dull red near 500 °C through orange to white.
 fn blackbody(t: f32) -> [f32; 3] {
@@ -56,6 +56,8 @@ fn shade(c: &Cell) -> ([u8; 3], u8, u8) {
         let ink = c.dye.map(|d| 250. - d as f32 * 0.86);
         mix(&mut p, ink, (strength * 1.5).min(0.92) * if m.kind == Kind::Powder { 0.7 } else { 1. });
     }
+    if (c.mat == LEAF || c.mat == FLOWER) && c.ph > 0 { mix(&mut p, [176., 98., 40.], c.ph as f32 / 127. * 0.9); }
+    if c.mat == FRUIT && c.flags & LOOSE == 0 { mix(&mut p, [112., 158., 54.], 1. - (c.ph.max(0) as f32 / 90.).min(1.)); }
     if c.wet > 0 { let k = 1. - (c.wet as f32 / 90.).min(1.) * 0.34; p = p.map(|v| v * k); }
     let mut glow = 0.;
     if m.kind == Kind::Fire {
@@ -71,6 +73,7 @@ fn shade(c: &Cell) -> ([u8; 3], u8, u8) {
     }
     if c.mat == SMOKE { let k = c.life as f32 / 130.; mix(&mut p, [14., 17., 22.], k); }
     if c.mat == CLOUD { mix(&mut p, [126., 136., 156.], c.life as f32 / 200. * 0.8); }
+    if c.mat == MUSHROOM && c.flags & LIVE != 0 { glow = f32::max(glow, 0.4); }
     if c.flags & BURNING != 0 { glow = f32::max(glow, 0.5); }
     (p.map(|v| v.clamp(0., 255.) as u8), kind * 32, (glow * 255.) as u8)
 }
