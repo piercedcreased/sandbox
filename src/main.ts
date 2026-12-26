@@ -150,6 +150,12 @@ function placeRing() {
   ring.style.transform = `translate(${box.left - stage.left + pointer.x * cellPx() - d / 2}px,${box.top - stage.top + pointer.y * cellPx() - d / 2}px)`;
 }
 
+/** Rain clouds and fair ones are the same material, but not to the player. */
+function kindOf(c: { mat: number; fair: boolean }) {
+  const id = MATERIALS[c.mat]!.id;
+  return id === "cloud" && !c.fair ? "raincloud" : id;
+}
+
 function track(e: PointerEvent) {
   const r = canvas.getBoundingClientRect();
   pointer = { x: ((e.clientX - r.left) / r.width) * engine.width, y: ((e.clientY - r.top) / r.height) * engine.height, inside: true };
@@ -160,7 +166,7 @@ canvas.addEventListener("pointerdown", (e) => {
   e.preventDefault();
   if (e.button === 1) {
     const c = engine.inspect(Math.floor(pointer.x), Math.floor(pointer.y));
-    const id = c && MATERIALS[c.mat]!.id;
+    const id = c && kindOf(c);
     if (id && BRUSHES[id]) pick(id);
     return;
   }
@@ -270,7 +276,7 @@ let slow = 0;
 function probe() {
   const c = pointer.inside ? engine.inspect(Math.floor(pointer.x), Math.floor(pointer.y)) : null;
   if (!c) { $("probe").textContent = BRUSHES[S.brush]!.about; return; }
-  const parts = [MATERIALS[c.mat]!.name, `${Math.round(c.t)} °C`];
+  const parts = [BRUSHES[kindOf(c)]?.name ?? MATERIALS[c.mat]!.name, `${Math.round(c.t)} °C`];
   // Plants keep other things in these fields.
   const watery = ["water", "ice", "dirt", "sand", "clay"].includes(MATERIALS[c.mat]!.id);
   if (watery && c.salt > 5) parts.push(`${Math.round(c.salt / 2.55)}% salt`);

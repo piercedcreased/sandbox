@@ -3,10 +3,10 @@ import materials from "../data/materials.json";
 import brushData from "../data/brushes.json";
 
 type Exports = Record<string, (...args: number[]) => number> & { memory: WebAssembly.Memory };
-export interface Brush { id: string; name: string; color: number[]; vary: number; about: string; mat: number; temp: number; ph: number; dye: boolean; tool: number; kind: string; sound: string }
+export interface Brush { id: string; name: string; color: number[]; vary: number; about: string; mat: number; temp: number; ph: number; dye: boolean; tool: number; kind: string; sound: string; flags: number; life: number }
 
 interface MaterialRow { id: string; name: string; kind: string; sound?: string; color: number[]; vary?: number; about?: string; temp?: number }
-interface SpecialRow { name: string; color: number[]; about: string; mat?: string; ph?: number; dye?: boolean; tool?: number }
+interface SpecialRow { name: string; color: number[]; about: string; mat?: string; ph?: number; dye?: boolean; tool?: number; flags?: number; life?: number }
 
 export const MATERIALS = materials as MaterialRow[];
 const special = brushData.special as Record<string, SpecialRow>;
@@ -22,9 +22,13 @@ for (const id of GROUPS.flatMap((g) => g.items)) {
     id, mat, name: s?.name ?? m.name, color: s?.color ?? m.color, vary: m.vary ?? 0,
     about: s?.about ?? m.about ?? "", temp: m.temp ?? 20, ph: s?.ph ?? 0,
     dye: s?.dye ?? false, tool: s?.tool ?? 0, kind: s?.tool ? "tool" : m.kind,
+    flags: s?.flags ?? 0, life: s?.life ?? 0,
     sound: m.sound ?? (m.kind === "solid" ? "rock" : "sand"),
   };
 }
+
+/** The engine's flag for a solid that falls. */
+const LOOSE = 4;
 
 let x: Exports;
 export async function loadEngine() {
@@ -70,7 +74,7 @@ export const engine = {
       dye = 0xffffff - rgb || 1;
     }
     const density = { solid: 1, wall: 1, liquid: 0.6, powder: 0.35, gas: 0.3, fire: 0.3 }[b.kind] ?? 1;
-    x.paint!(ax, ay, bx, by, o.size, +o.square, +o.over, o.size < 1.5 ? 1 : density, b.mat, b.temp, b.ph, dye, +(!!o.loose && b.kind === "solid"));
+    x.paint!(ax, ay, bx, by, o.size, +o.square, +o.over, o.size < 1.5 ? 1 : density, b.mat, b.temp, b.ph, dye, b.flags | (o.loose && b.kind === "solid" ? LOOSE : 0), b.life);
   },
   /** What is under the pointer. */
   inspect(cx: number, cy: number) {
@@ -78,6 +82,6 @@ export const engine = {
     if (cx < 0 || cy < 0 || cx >= w || cy >= h) return null;
     const at = ((cy + 1) * (w + 2) + cx + 1) * 16;
     const v = new DataView(x.memory.buffer, (x.cells_ptr!() >>> 0) + at, 16);
-    return { t: v.getFloat32(0, true), mat: v.getUint8(4), wet: v.getUint8(7), salt: v.getUint8(8), ph: v.getInt8(9), dye: [10, 11, 12].map((k) => v.getUint8(k)), burning: !!(v.getUint8(14) & 1) };
+    return { t: v.getFloat32(0, true), mat: v.getUint8(4), wet: v.getUint8(7), salt: v.getUint8(8), ph: v.getInt8(9), dye: [10, 11, 12].map((k) => v.getUint8(k)), burning: !!(v.getUint8(14) & 1), fair: !!(v.getUint8(14) & 64) };
   },
 };

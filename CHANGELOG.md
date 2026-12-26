@@ -1,5 +1,5 @@
-**Pick your background color**
+**Clouds and rain clouds**
 
-- Options now has a Background color picker, under Picture. It works with every look, and Reset brings the original back.
-- Smoke fades smoothly into whatever background you pick.
-- The CRT look no longer shows wide dark bands on some window sizes.
+- Cloud is now a regular cloud that floats in the sky and never rains.
+- Rain cloud is new. It is darker, gathers in the sky, then rains, or snows below 0 °C.
+- Paint one over the other to switch a cloud. Steam still turns into rain clouds.

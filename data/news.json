@@ -1,4 +1,9 @@
 [
+{"version":"0.5.2","title":"Clouds and rain clouds","items":[
+ "Cloud is now a regular cloud that floats in the sky and never rains.",
+ "Rain cloud is new. It is darker, gathers in the sky, then rains, or snows below 0 °C.",
+ "Paint one over the other to switch a cloud. Steam still turns into rain clouds."
+]},
 {"version":"0.5.1","title":"Pick your background color","items":[
  "Options now has a Background color picker, under Picture. It works with every look, and Reset brings the original back.",
  "Smoke fades smoothly into whatever background you pick.",

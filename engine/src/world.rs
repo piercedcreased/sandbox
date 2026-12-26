@@ -13,6 +13,8 @@ pub const LOOSE: u8 = 4;
 const SETTLE: u8 = 8;
 /// Water still falling as a raindrop.
 pub const DROP: u8 = 64;
+/// The same bit on a cloud: a fair-weather one, which never rains.
+pub const FAIR: u8 = 64;
 /// Water from the rain tool: it wets and cools things, then it is gone.
 pub const FLEETING: u8 = 128;
 
@@ -390,7 +392,11 @@ impl World {
             ICE => if self.ice(i, c) { return; },
             STEAM => if self.condense(i, c, down) { return; },
             CLOUD => {
-                if !self.condense(i, c, down) && !self.rain(i, c, down) { self.move_cloud(i, down, side); }
+                if c.flags & FAIR != 0 {
+                    // Once it has reached the sky it may drift anywhere up there.
+                    if c.life == 0 && self.aloft(i, &c) { self.cells[i].life = 1; }
+                    self.move_cloud(i, down, side);
+                } else if !self.condense(i, c, down) && !self.rain(i, c, down) { self.move_cloud(i, down, side); }
                 return;
             }
             FIRE => if self.fire(i, c) { return; },
@@ -1181,6 +1187,11 @@ impl World {
                 w.wake(i);
                 return;
             }
+            if brush.mat == CLOUD && b.mat == CLOUD {
+                // Painting over a cloud switches it between fair and rainy.
+                if (b.flags ^ brush.flags) & FAIR != 0 { w.cells[i].flags = brush.flags; w.cells[i].life = brush.life; w.wake(i); }
+                return;
+            }
             if solid && b.mat == brush.mat {
                 // Painting over a block switches it between fixed and loose.
                 if (b.flags ^ brush.flags) & LOOSE != 0 { w.cells[i].flags = brush.flags; w.wake(i); }
@@ -1191,7 +1202,8 @@ impl World {
             if !(free || (over || fluid) && b.mat != brush.mat) || !w.chance(density) { return; }
             if fluid && !over { w.displace(i); }
             let f = w.fresh(brush.mat, brush.t);
-            w.cells[i] = Cell { salt: brush.salt, ph: brush.ph, dye: brush.dye, flags: brush.flags, ..f };
+            let life = if brush.life > 0 { brush.life } else { f.life };
+            w.cells[i] = Cell { life, salt: brush.salt, ph: brush.ph, dye: brush.dye, flags: brush.flags, ..f };
             w.wake(i);
         });
     }

@@ -5,11 +5,13 @@
  {"name":"Liquids","items":["water","acid","dye","oil","lava"]},
  {"name":"Solids","items":["stone","wood","brick","concrete","iron","limestone","glass","ice","wall"]},
  {"name":"Plants","items":["grass","seed","acorn","vineseed","cactusseed","spore","leaf","fruit"]},
- {"name":"Gases and fire","items":["fire","steam","cloud","smoke","co2","hydrogen"]}
+ {"name":"Gases and fire","items":["fire","steam","cloud","raincloud","smoke","co2","hydrogen"]}
 ],
 "special":{
  "acid":{"name":"Acid","mat":"water","ph":-120,"color":[150,196,60],"about":"Water at full acid strength. Dilute it, or cancel it with lye."},
  "dye":{"name":"Dye","mat":"water","dye":true,"color":[190,60,140],"about":"Coloured water. Colours mix like paint, and stain ice and wet sand."},
+ "cloud":{"name":"Cloud","mat":"cloud","flags":64,"color":[226,231,238],"about":"Climbs to the sky and stays there. It never rains."},
+ "raincloud":{"name":"Rain cloud","mat":"cloud","life":120,"color":[150,158,176],"about":"Climbs to the sky, gathers and darkens, then rains. Below 0 °C it snows."},
  "erase":{"name":"Erase","tool":1,"color":[60,64,70],"about":"Clears whatever is there."},
  "heat":{"name":"Heat","tool":2,"color":[226,92,40],"about":"Warms what it touches, all the way to melting."},
  "cool":{"name":"Cool","tool":3,"color":[86,164,220],"about":"Chills what it touches, down to -200 °C."},

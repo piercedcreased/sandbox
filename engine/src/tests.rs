@@ -654,3 +654,25 @@ fn rain_tool_puts_out_a_fire() {
     println!("burning: dry {dry}, wet {wet}");
     assert!(dry > 10 && wet == 0, "dry {dry}, wet {wet}");
 }
+
+#[test]
+fn fair_clouds_stay_and_rain_clouds_rain() {
+    let sky = |flags, life| {
+        let mut w = World::new(80, 100, false);
+        w.paint(40., 40., 40., 40., 9., false, false, 0.6, Cell { mat: CLOUD, flags, life, ..AIR });
+        let n = count(&w, CLOUD);
+        let mut wet = 0;
+        for _ in 0..6000 { w.step(); wet = wet.max(count(&w, WATER)); }
+        (w, n, wet)
+    };
+    let (mut w, n, wet) = sky(FAIR, 0);
+    assert_eq!((count(&w, CLOUD), wet), (n, 0), "a fair cloud should stay whole and dry");
+    let low = w.cells.iter().rposition(|c| c.mat == CLOUD).unwrap() / w.w;
+    assert!(low <= 25, "it should hang in the sky, but reaches row {low}");
+    // Painting rain cloud over it makes it rain after all.
+    w.paint(40., 10., 40., 10., 80., true, false, 1., Cell { mat: CLOUD, life: 120, ..AIR });
+    run(&mut w, 6000);
+    assert!(count(&w, WATER) > 0);
+    let (_, _, wet) = sky(0, 120);
+    assert!(wet > 5, "a rain cloud should rain, got {wet}");
+}
